@@ -14,12 +14,13 @@ Usage:
   ./start.sh logs               Follow service logs
   ./start.sh stop               Stop the managed services
 
-Builds and tests require at least 2 GiB of MemAvailable. Local and test
-processes use the e2ee-cloudmix-local.slice limits: CPUQuota=150%, MemoryHigh=1G,
-MemoryMax=1536M, MemorySwapMax=0 and TasksMax=64. Cargo, Vitest and Go use one
-job/worker; Node is limited to a 768 MiB heap. GPU visibility is disabled;
-device access is closed when the systemd manager supports it. No unbounded
-fallback is used when the required cgroup limits cannot be applied.
+Builds and tests require at least 2 GiB of MemAvailable. Local services use
+e2ee-cloudmix-local.slice; builds and tests use a transient app.slice scope.
+Both apply CPUQuota=150%, MemoryHigh=1G, MemoryMax=1536M, MemorySwapMax=0 and
+TasksMax=64. Cargo, Vitest and Go use one job/worker; Node is limited to a 768
+MiB heap. GPU visibility is disabled; device access is closed when the systemd
+manager supports it. No unbounded fallback is used when the required cgroup
+limits cannot be applied.
 USAGE
 }
 

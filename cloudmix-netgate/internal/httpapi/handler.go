@@ -6,12 +6,14 @@ import (
 	"errors"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"cloudmix-netgate/internal/egress"
 )
@@ -25,8 +27,9 @@ var (
 )
 
 type Handler struct {
-	driver     egress.Driver
-	authorizer AdminAuthorizer
+	driver          egress.Driver
+	authorizer      AdminAuthorizer
+	mutationLimiter *mutationRateLimiter
 }
 
 // AdminAuthorizer verifies the caller using a trusted authentication layer.
@@ -51,12 +54,13 @@ func NewHandler(driver egress.Driver) http.Handler {
 }
 
 // NewHandlerWithAuthorizer builds the API with an explicit admin policy.
-// Passing nil denies every request, including requests for unknown routes.
+// Passing nil denies admin routes and requests for unknown routes; health
+// endpoints are intentionally public and handled before this policy.
 func NewHandlerWithAuthorizer(driver egress.Driver, authorizer AdminAuthorizer) http.Handler {
 	if authorizer == nil {
 		authorizer = denyAdmin{}
 	}
-	return &Handler{driver: driver, authorizer: authorizer}
+	return &Handler{driver: driver, authorizer: authorizer, mutationLimiter: newMutationRateLimiter(30, time.Minute)}
 }
 
 type statusResponse struct {
@@ -81,9 +85,40 @@ type errorResponse struct {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/healthz" {
+		if !method(w, r, http.MethodGet) {
+			return
+		}
+		if rejectUnexpectedQuery(w, r) {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+	if r.URL.Path == "/readyz" {
+		if !method(w, r, http.MethodGet) {
+			return
+		}
+		if rejectUnexpectedQuery(w, r) {
+			return
+		}
+		current, err := h.driver.Current(r.Context())
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "not_ready")
+			return
+		}
+		egressReady := current != nil && current.Ready
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "egress_ready": egressReady})
+		return
+	}
+
 	if err := h.authorizer.AuthorizeAdmin(r); err != nil {
 		// Do not return or log verifier errors: they can contain identity details.
 		writeError(w, http.StatusUnauthorized, "admin_auth_required")
+		return
+	}
+	if isMutationRoute(r) && !h.mutationLimiter.allow(clientIP(r.RemoteAddr), time.Now()) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
 	if r.URL.Path == basePath+"/status" {
@@ -128,6 +163,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeError(w, http.StatusNotFound, "not_found")
+}
+
+func isMutationRoute(r *http.Request) bool {
+	return r.Method == http.MethodPost &&
+		(r.URL.Path == basePath+"/sentinel/connect" || r.URL.Path == basePath+"/sentinel/disconnect")
+}
+
+func clientIP(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return "unknown"
+	}
+	parsed := net.ParseIP(host)
+	if parsed == nil {
+		return "unknown"
+	}
+	return parsed.String()
 }
 
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Netgate Go
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout pinned project sources
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: cloudmix-netgate/go.mod
+
+      - name: Test with race detector and coverage
+        working-directory: cloudmix-netgate
+        run: go test -race -cover -p 1 ./...
+
+      - name: Vet
+        working-directory: cloudmix-netgate
+        run: go vet -p 1 ./...
+
+  openapi:
+    name: OpenAPI contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Validate OpenAPI 3.1 contract
+        run: npx --yes @redocly/cli@2.64.1 lint cloudmix-netgate/openapi.yaml
+
+  shell:
+    name: Shell scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install distribution shell linters
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y shellcheck shfmt
+
+      - name: Check Bash syntax and shell quality
+        shell: bash
+        run: |
+          mapfile -d '' scripts < <(git ls-files -z -- '*.sh')
+          if ((${#scripts[@]} == 0)); then
+            echo 'No tracked shell scripts found.'
+            exit 0
+          fi
+          bash -n "${scripts[@]}"
+          shellcheck -S warning "${scripts[@]}"
+          shfmt -d -i 2 "${scripts[@]}"
+
+  web:
+    name: Hoodik Web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout pinned project sources
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+        with:
+          toolchain: stable
+          target: wasm32-unknown-unknown
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Install Yarn Classic
+        run: npm install --global yarn@1.22.19
+
+      - name: Install locked Web dependencies
+        working-directory: hoodik
+        run: yarn install --frozen-lockfile --non-interactive
+
+      - name: Build the required transfer WASM and editor bundle
+        working-directory: hoodik
+        run: |
+          cargo install --locked wasm-pack --version 0.15.1
+          yarn workspace @hoodik/transfer run wasm-pack
+          mkdir -p web/node_modules/transfer
+          cp -R transfer/pkg/. web/node_modules/transfer/
+          yarn workspace @hoodik/editor run build
+
+      - name: Unit tests
+        working-directory: hoodik
+        run: yarn workspace @hoodik/web test:unit --maxWorkers=1
+
+      - name: Type check
+        working-directory: hoodik
+        run: yarn workspace @hoodik/web type-check
+
+      - name: Lint without rewriting files
+        working-directory: hoodik
+        run: >-
+          yarn workspace @hoodik/web eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts
+          --ignore-path .gitignore
+
+      - name: Production build
+        working-directory: hoodik
+        run: yarn workspace @hoodik/web build

@@ -3,23 +3,66 @@ info:
   title: Cloudmix Netgate API
   version: 1.0.0
   description: >-
-    Contract for the four HTTP routes currently implemented by the local
-    Cloudmix Netgate mock. This document does not describe the planned peer
-    management routes in the master specification or a production Sentinel
-    adapter.
+    Contract for the local health endpoints and four admin routes currently
+    implemented by the Cloudmix Netgate mock. This document does not describe
+    the planned peer management routes in the master specification or a
+    production Sentinel adapter.
 servers:
   - url: http://127.0.0.1:8080
     description: Optional local mock listener; disabled unless explicitly enabled
 paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      summary: Check whether the local process responds
+      security: []
+      responses:
+        '200':
+          description: Process is responding; this does not assert egress readiness
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+  /readyz:
+    get:
+      operationId: getReadiness
+      summary: Check whether the configured driver responds
+      description: A ready mock still reports egress_ready false.
+      security: []
+      responses:
+        '200':
+          description: Driver is responding
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Readiness'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/NotReady'
   /api/netgate/v1/status:
     get:
       operationId: getStatus
       summary: Read the current mock egress status
       description: >-
-        Requires an AdminAuthorizer supplied by a trusted integration. The
-        standalone local binary has no authorizer and therefore denies this
-        request with 401. With the mock driver, egress_ready is always false.
+        Requires HTTP Bearer authentication in the standalone binary. Its token
+        is loaded from a Podman secret file. Library integrations must provide
+        a trusted AdminAuthorizer. With the mock driver, egress_ready is false.
         This path does not accept query parameters.
+      security:
+        - BearerAuth: []
       responses:
         '200':
           description: Current driver status
@@ -42,6 +85,8 @@ paths:
     get:
       operationId: listSentinelNodes
       summary: List mock Sentinel nodes
+      security:
+        - BearerAuth: []
       description: >-
         Filters are optional and each may appear at most once. Query names and
         values must use their literal ASCII form; percent escapes, plus signs,
@@ -101,8 +146,11 @@ paths:
         never reports egress ready, and never enables client traffic. The
         request must be one UTF-8 JSON object with unique member names, no
         unknown properties, and a body no larger than 16 KiB. Requires a
-        trusted injected AdminAuthorizer; the standalone binary denies all
-        requests. This path does not accept query parameters.
+        Bearer authentication in the standalone binary; library integrations
+        must inject a trusted AdminAuthorizer. This path does not accept query
+        parameters.
+      security:
+        - BearerAuth: []
       requestBody:
         required: true
         content:
@@ -131,12 +179,16 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/NodeNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '502':
           $ref: '#/components/responses/DriverError'
   /api/netgate/v1/sentinel/disconnect:
     post:
       operationId: disconnectSentinelMock
       summary: Clear the mock node selection
+      security:
+        - BearerAuth: []
       description: >-
         Clears only the in-memory mock selection. The kill switch remains
         armed. No network connection or tunnel is changed. This path does not
@@ -157,9 +209,16 @@ paths:
           $ref: '#/components/responses/AdminAuthRequired'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '502':
           $ref: '#/components/responses/DriverError'
 components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque token loaded from a secret file
   headers:
     NoStore:
       description: Prevents clients and intermediaries from caching this response.
@@ -167,6 +226,22 @@ components:
         type: string
         const: no-store
   schemas:
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          const: ok
+    Readiness:
+      type: object
+      additionalProperties: false
+      required: [status, egress_ready]
+      properties:
+        status:
+          const: ready
+        egress_ready:
+          const: false
     Protocol:
       type: string
       enum: [v2ray, wireguard]
@@ -314,6 +389,8 @@ components:
             - body_too_large
             - node_not_found
             - driver_error
+            - not_ready
+            - rate_limited
   responses:
     AdminAuthRequired:
       description: Trusted admin authorization is absent or denied.
@@ -406,3 +483,29 @@ components:
             default:
               value:
                 error: driver_error
+    NotReady:
+      description: The configured driver did not respond successfully.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            default:
+              value:
+                error: not_ready
+    RateLimited:
+      description: This client exceeded the state-changing request limit.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            default:
+              value:
+                error: rate_limited

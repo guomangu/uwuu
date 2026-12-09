@@ -35,13 +35,15 @@ Routes livrées :
 - `POST /api/netgate/v1/sentinel/connect` avec `{"node_id":"mock-ch-v2ray"}` ou `{"auto_best":true,"country":"CH","proto":"v2ray","max_price_udvpn":20}`
 - `POST /api/netgate/v1/sentinel/disconnect`
 
-Le contrat OpenAPI est dans [`openapi.yaml`](./openapi.yaml); il décrit uniquement ces quatre routes effectivement implémentées. Les routes de gestion des pairs décrites par la spécification maître ne sont pas encore livrées. Toutes les réponses, y compris les erreurs, portent `Cache-Control: no-store`.
+Le contrat OpenAPI est dans [`openapi.yaml`](./openapi.yaml); il décrit les endpoints de santé et les quatre routes admin effectivement implémentées. Les routes de gestion des pairs décrites par la spécification maître ne sont pas encore livrées. Toutes les réponses, y compris les erreurs, portent `Cache-Control: no-store`.
 
-Les paramètres de `GET /sentinel/nodes` sont optionnels et chacun ne peut apparaître qu’une fois : `country`, `proto`, `max_price_udvpn`. Les noms et valeurs doivent être sous leur forme ASCII littérale. Les clés inconnues, doublons, paires vides, valeurs vides et encodages URL (y compris `%` et `+`) sont refusés, afin qu’une requête n’ait qu’une interprétation. Les routes status/connect/disconnect n’acceptent aucun paramètre de query.
+`GET /healthz` confirme que le processus répond. `GET /readyz` confirme que le driver configuré répond; avec le mock, `egress_ready` reste toujours `false`. Ces deux endpoints sont sans authentification pour les contrôles locaux et ne prétendent jamais qu’un tunnel ou une sortie réseau est actif.
 
-`POST /sentinel/connect` exige `Content-Type: application/json` (UTF-8; `charset=utf-8` est accepté), un corps d’au plus 16 Kio, un objet JSON unique, sans clés inconnues ni noms de membres dupliqués. Le choix contient un `node_id` ou `auto_best: true`, avec filtres facultatifs `country`, `proto` et `max_price_udvpn`. Les appels simulés ne démarrent pas de tunnel. Les erreurs JSON exposent les codes stables `admin_auth_required`, `not_found`, `method_not_allowed`, `unsupported_media_type`, `invalid_query`, `duplicate_filter`, `invalid_filter`, `invalid_country`, `invalid_protocol`, `invalid_max_price`, `invalid_json`, `choose_node_or_auto_best`, `invalid_node_id`, `body_too_large`, `node_not_found` et `driver_error`.
+Les paramètres de `GET /sentinel/nodes` sont optionnels et chacun ne peut apparaître qu’une fois : `country`, `proto`, `max_price_udvpn`. Les noms et valeurs doivent être sous leur forme ASCII littérale. Les clés inconnues, doublons, paires vides, valeurs vides et encodages URL (y compris `%` et `+`) sont refusés, afin qu’une requête n’ait qu’une interprétation. Les routes status/connect/disconnect n’acceptent aucun paramètre de query. Les POST authentifiés `connect` et `disconnect` sont limités à 30 changements par minute et par adresse IP socket; les adresses venant d’en-têtes `Forwarded` ne sont pas utilisées. La table de clients est bornée à 256 entrées.
 
-Toutes les routes exigent aussi un `AdminAuthorizer` injecté par l’intégrateur. `NewHandler` et toute construction avec autorisateur absent refusent chaque requête (`401 admin_auth_required`), y compris les routes inconnues et les méthodes non prises en charge. Le serveur local fourni n’installe volontairement aucun mécanisme d’authentification; son binaire utilise l’autorisateur deny-all et répond donc 401 sur toutes les routes tant qu’une intégration de confiance n’injecte pas un vérificateur. Aucun en-tête `X-Admin`, `X-Forwarded-User` ou équivalent présenté par le client n’accorde l’accès. Les erreurs du vérificateur sont remplacées par une réponse générique pour ne pas révéler les détails d’identité.
+`POST /sentinel/connect` exige `Content-Type: application/json` (UTF-8; `charset=utf-8` est accepté), un corps d’au plus 16 Kio, un objet JSON unique, sans clés inconnues ni noms de membres dupliqués. Le choix contient un `node_id` ou `auto_best: true`, avec filtres facultatifs `country`, `proto` et `max_price_udvpn`. Les appels simulés ne démarrent pas de tunnel. Les erreurs JSON exposent les codes stables `admin_auth_required`, `not_found`, `method_not_allowed`, `unsupported_media_type`, `invalid_query`, `duplicate_filter`, `invalid_filter`, `invalid_country`, `invalid_protocol`, `invalid_max_price`, `invalid_json`, `choose_node_or_auto_best`, `invalid_node_id`, `body_too_large`, `node_not_found`, `driver_error`, `not_ready` et `rate_limited`.
+
+Les routes admin exigent un Bearer token dans le binaire autonome; le token est chargé depuis `/run/secrets/netgate_api_token`, ou depuis le chemin donné par `NETGATE_API_TOKEN_FILE`. Le démarrage échoue fermé si le secret manque ou ne contient pas entre 32 et 256 caractères ASCII imprimables. Le secret doit être généré aléatoirement; fournir une seule fin de ligne LF ou CRLF est accepté. Ne placez jamais sa valeur dans `.env`, Git ou les logs. Les intégrations de la bibliothèque doivent injecter leur propre `AdminAuthorizer`. `NewHandler` et toute construction avec autorisateur absent refusent les routes admin (`401 admin_auth_required`). Aucun en-tête `X-Admin`, `X-Forwarded-User` ou équivalent présenté par le client n’accorde l’accès. Les erreurs d’authentification sont remplacées par une réponse générique.
 
 Le contrat ne prescrit pas JWT, Passkey ou mTLS. L’intégrateur doit fournir une implémentation qui vérifie une identité authentifiée via un contexte de confiance, tout en conservant derrière Caddy les gardes réseau et d’authentification forte exigées par la spécification maître. Une simple présence d’en-tête ou une valeur transmise par un proxy non fiable est insuffisante. Les tests injectent un autorisateur permissif uniquement pour exercer le contrat HTTP; ce n’est pas une configuration de production.
 
@@ -51,16 +53,21 @@ Depuis ce répertoire :
 
 ```sh
 go test ./...
-CLOUDMIX_NETGATE_ENABLED=true go run ./cmd/netgate
+install -m 600 /dev/null /tmp/netgate-api-token
+python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > /tmp/netgate-api-token
+chmod 600 /tmp/netgate-api-token
+CLOUDMIX_NETGATE_ENABLED=true NETGATE_API_TOKEN_FILE=/tmp/netgate-api-token go run ./cmd/netgate
 ```
 
-Le serveur ne démarre que si `CLOUDMIX_NETGATE_ENABLED=true`; sans cette valeur, il reste arrêté. Il écoute uniquement sur `127.0.0.1:8080`. Aucun réglage d’adresse d’écoute n’est exposé. Vérification manuelle possible dans un second terminal :
+Le serveur ne démarre que si `CLOUDMIX_NETGATE_ENABLED=true`; sans cette valeur, il reste arrêté. Il écoute uniquement sur `127.0.0.1:8080`. Aucun réglage d’adresse d’écoute n’est exposé. Le fichier `/tmp/netgate-api-token` ci-dessus sert uniquement au développement local; préférez un secret Podman en environnement conteneurisé. Vérification manuelle possible dans un second terminal :
 
 ```sh
-curl --fail http://127.0.0.1:8080/api/netgate/v1/status
-curl --fail 'http://127.0.0.1:8080/api/netgate/v1/sentinel/nodes?country=CH&proto=v2ray'
+curl --fail http://127.0.0.1:8080/healthz
+curl --fail http://127.0.0.1:8080/readyz
+curl --fail -H "Authorization: Bearer $(cat /tmp/netgate-api-token)" http://127.0.0.1:8080/api/netgate/v1/status
+curl --fail -H "Authorization: Bearer $(cat /tmp/netgate-api-token)" 'http://127.0.0.1:8080/api/netgate/v1/sentinel/nodes?country=CH&proto=v2ray'
 ```
 
-Les requêtes de ces exemples retournent actuellement `401 admin_auth_required`, car le binaire local utilise l’autorisateur deny-all. L’option d’environnement ne contourne pas cette garde; ces exemples montrent les chemins et filtres, pas un moyen de contourner l’authentification.
+Supprimez le secret temporaire après l’arrêt du serveur avec `rm -f /tmp/netgate-api-token`.
 
 Le contrat d’adaptation Sentinel reste volontairement à définir avant tout driver réel : `cloudmix-netgate` ne doit pas tenter d’appeler le SOCKS/API lié au loopback du pod depuis son propre conteneur séparé. L’adaptateur futur devra passer par un canal étroit, authentifié et à privilèges minimaux, validé séparément. Le mock et les routes actuelles ne constituent ni un Kill-Switch système, ni une configuration `sing-box`, ni une API de production authentifiée.

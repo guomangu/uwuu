@@ -1,12 +1,38 @@
+# Secrets and machine-local configuration.
 .env
 .env.*
 !.env.example
+*.key
+*.pem
+*.seed
+wallet*.json
+
+# Python and local toolchains.
+__pycache__/
+*.py[cod]
+.venv/
 .tools/
+
+# Flutter / Dart.
 env.sh
 .dart_tool/
 .flutter-plugins*
+
+# Generated builds, dependencies, databases and local binaries.
 build/
+dist/
 target/
+bin/
 **/node_modules/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-*
+cloudmix-netgate/netgate
+
+# Generated source inventory is reproducible with make inventory.
+/docs/inventaire_workspace.md
+
+# Miscellaneous machine output.
 **/.DS_Store
 *.log

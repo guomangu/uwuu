@@ -219,10 +219,10 @@ if [[ -x "$ROOT/.tools/flutter/bin/flutter" ]]; then
   export PATH="$ROOT/.tools/flutter/bin:$PATH"
   refresh_bounded_scope
 elif ! command -v flutter >/dev/null 2>&1; then
-  mkdir -p "$ROOT/.tools"
   if [[ -e "$ROOT/.tools/flutter" ]]; then
     fail "un chemin existe déjà à $ROOT/.tools/flutter mais Flutter n'y est pas installé; déplace-le manuellement, puis relance"
   fi
+  mkdir -p "$ROOT/.tools"
   run systemd-run "${bounded[@]}" -- git clone --depth 1 --branch stable https://github.com/flutter/flutter.git "$ROOT/.tools/flutter"
   export PATH="$ROOT/.tools/flutter/bin:$PATH"
   refresh_bounded_scope
@@ -239,7 +239,7 @@ fi
 
 run systemd-run "${bounded[@]}" --working-directory="$ROOT/hoodik" -- cargo fetch --locked
 run systemd-run "${bounded[@]}" --working-directory="$ROOT/hoodik" -- yarn install --frozen-lockfile
-run systemd-run "${bounded[@]}" -- cargo install --locked --force wasm-pack@0.15.1
+run systemd-run "${bounded[@]}" -- cargo install --locked --version 0.15.1 wasm-pack
 run systemd-run "${bounded[@]}" --working-directory="$ROOT/hoodik" -- yarn workspace @hoodik/transfer run wasm-pack
 mkdir -p "$ROOT/hoodik/web/node_modules/transfer"
 run cp -R "$ROOT/hoodik/transfer/pkg/." "$ROOT/hoodik/web/node_modules/transfer/"

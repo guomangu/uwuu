@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 
@@ -28,6 +29,20 @@ EXCLUDED_DIRS = {
     "DerivedData",
     "Pods",
 }
+EXCLUDED_FILES = {
+    ".env",
+    "inventaire_workspace.md",
+}
+
+
+def is_excluded_file(name: str) -> bool:
+    if name in EXCLUDED_FILES:
+        return True
+    if name.startswith(".env.") and name != ".env.example":
+        return True
+    if name.endswith((".key", ".pem", ".seed", ".pyc", ".pyo", ".pyd")):
+        return True
+    return name.startswith("wallet") and name.endswith(".json")
 
 
 def collect() -> tuple[list[str], list[str]]:
@@ -39,6 +54,8 @@ def collect() -> tuple[list[str], list[str]]:
         relative = current_path.relative_to(ROOT)
         directories.append("." if not relative.parts else relative.as_posix())
         for name in sorted(child_files):
+            if is_excluded_file(name):
+                continue
             path = current_path / name
             files.append(path.relative_to(ROOT).as_posix())
     return sorted(directories), sorted(files)
@@ -67,6 +84,8 @@ def render() -> str:
 
 
 if __name__ == "__main__":
+    if sys.version_info < (3, 11):
+        raise SystemExit("Python 3.11 or newer is required to generate the workspace inventory.")
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(render(), encoding="utf-8")
     print(f"Écrit {OUTPUT.relative_to(ROOT)}")

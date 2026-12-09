@@ -20,16 +20,21 @@ func main() {
 		log.Printf("cloudmix-netgate is disabled; set CLOUDMIX_NETGATE_ENABLED=true to start the local mock API")
 		return
 	}
+	authorizer, err := httpapi.NewBearerTokenAuthorizerFromFile(os.Getenv("NETGATE_API_TOKEN_FILE"))
+	if err != nil {
+		log.Printf("cloudmix-netgate cannot start: the admin token secret is unavailable or invalid")
+		os.Exit(1)
+	}
 
 	listener, err := net.Listen("tcp", "127.0.0.1:8080")
 	if err != nil {
 		log.Fatalf("listen on loopback: %v", err)
 	}
 	server := &http.Server{
-		Handler:           httpapi.NewHandler(egress.NewMockDriver()),
+		Handler:           httpapi.NewHandlerWithAuthorizer(egress.NewMockDriver(), authorizer),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 * 1024,
 	}

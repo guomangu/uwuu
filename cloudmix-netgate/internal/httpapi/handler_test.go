@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"cloudmix-netgate/internal/egress"
 )
@@ -192,13 +194,118 @@ func TestUnknownRouteAndWrongMethod(t *testing.T) {
 	}
 }
 
-func TestDefaultAuthorizerDeniesEveryRoute(t *testing.T) {
+func TestDefaultAuthorizerDeniesProtectedAndUnknownRoutes(t *testing.T) {
 	handler := NewHandler(egress.NewMockDriver())
 	for _, path := range []string{basePath + "/status", basePath + "/sentinel/connect", basePath + "/not-implemented"} {
 		response := request(handler, http.MethodGet, path, "")
 		if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), `"error":"admin_auth_required"`) {
 			t.Fatalf("default policy response for %s: %d %s", path, response.Code, response.Body)
 		}
+	}
+}
+
+func TestBearerTokenAuthorizer(t *testing.T) {
+	const token = "0123456789abcdef0123456789abcdef"
+	authorizer, err := NewBearerTokenAuthorizer(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandlerWithAuthorizer(egress.NewMockDriver(), authorizer)
+
+	validHeaders := http.Header{"Authorization": []string{"Bearer " + token}}
+	valid := requestWithHeaders(handler, http.MethodGet, basePath+"/status", "", validHeaders)
+	if valid.Code != http.StatusOK {
+		t.Fatalf("valid bearer token status = %d, want 200: %s", valid.Code, valid.Body)
+	}
+
+	for _, headers := range []http.Header{
+		{},
+		{"Authorization": []string{"Bearer 0123456789abcdef0123456789abcdeg"}},
+		{"Authorization": []string{"Bearer " + token, "Bearer " + token}},
+		{"Authorization": []string{"Basic " + token}},
+	} {
+		response := requestWithHeaders(handler, http.MethodGet, basePath+"/status", "", headers)
+		if response.Code != http.StatusUnauthorized || responseError(t, response) != "admin_auth_required" {
+			t.Errorf("invalid authorization = %d %s, want 401 admin_auth_required", response.Code, response.Body)
+		}
+		if strings.Contains(response.Body.String(), token) {
+			t.Errorf("authorization response leaked the token")
+		}
+	}
+}
+
+func TestBearerTokenAuthorizerReadsBoundedSecretFile(t *testing.T) {
+	const token = "0123456789abcdef0123456789abcdef"
+	path := t.TempDir() + "/netgate-api-token"
+	for _, lineEnding := range []string{"", "\n", "\r\n"} {
+		if err := os.WriteFile(path, []byte(token+lineEnding), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewBearerTokenAuthorizerFromFile(path); err != nil {
+			t.Errorf("valid secret file with line ending %q was rejected: %v", lineEnding, err)
+		}
+	}
+	for _, invalidSecret := range []string{"short\n", token + "\r", token + "\nextra"} {
+		if err := os.WriteFile(path, []byte(invalidSecret), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewBearerTokenAuthorizerFromFile(path); err == nil {
+			t.Errorf("invalid secret file %q was accepted", invalidSecret)
+		}
+	}
+}
+
+func TestHealthEndpointsDoNotRequireAdminAuthorization(t *testing.T) {
+	handler := NewHandler(egress.NewMockDriver())
+	for _, path := range []string{"/healthz", "/readyz"} {
+		response := request(handler, http.MethodGet, path, "")
+		if response.Code != http.StatusOK {
+			t.Errorf("GET %s status = %d, want 200: %s", path, response.Code, response.Body)
+		}
+		if response.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("GET %s is cacheable", path)
+		}
+	}
+	ready := request(handler, http.MethodGet, "/readyz", "")
+	if !strings.Contains(ready.Body.String(), `"egress_ready":false`) {
+		t.Errorf("mock readiness claimed a live egress: %s", ready.Body)
+	}
+}
+
+func TestReadinessFailsWhenDriverIsUnavailable(t *testing.T) {
+	response := request(NewHandler(failingDriver{err: errors.New("private driver detail")}), http.MethodGet, "/readyz", "")
+	if response.Code != http.StatusServiceUnavailable || responseError(t, response) != "not_ready" {
+		t.Fatalf("readiness response = %d %s, want 503 not_ready", response.Code, response.Body)
+	}
+	if strings.Contains(response.Body.String(), "private driver detail") {
+		t.Fatal("readiness leaked driver error details")
+	}
+}
+
+func TestMutationRateLimitUsesSocketClientAddress(t *testing.T) {
+	limiter := newMutationRateLimiter(2, time.Minute)
+	handler := &Handler{
+		driver:          egress.NewMockDriver(),
+		authorizer:      AdminAuthorizerFunc(func(*http.Request) error { return nil }),
+		mutationLimiter: limiter,
+	}
+	for i := 0; i < 2; i++ {
+		response := request(handler, http.MethodPost, basePath+"/sentinel/disconnect", "")
+		if response.Code != http.StatusOK {
+			t.Fatalf("mutation %d status = %d, want 200", i+1, response.Code)
+		}
+	}
+	response := request(handler, http.MethodPost, basePath+"/sentinel/disconnect", "")
+	if response.Code != http.StatusTooManyRequests || responseError(t, response) != "rate_limited" {
+		t.Fatalf("limited mutation = %d %s, want 429 rate_limited", response.Code, response.Body)
+	}
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, basePath+"/sentinel/disconnect", nil)
+	request.RemoteAddr = "192.0.2.2:1234"
+	request.Header.Set("X-Forwarded-For", "192.0.2.1")
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("independent socket address with spoofed forwarding header was limited: %d %s", recorder.Code, recorder.Body)
 	}
 }
 
