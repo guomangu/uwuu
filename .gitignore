@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.tools/
+env.sh
+.dart_tool/
+.flutter-plugins*
+build/
+target/
+**/node_modules/
+**/.DS_Store
+*.log

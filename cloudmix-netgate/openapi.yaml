@@ -1,0 +1,408 @@
+openapi: 3.1.0
+info:
+  title: Cloudmix Netgate API
+  version: 1.0.0
+  description: >-
+    Contract for the four HTTP routes currently implemented by the local
+    Cloudmix Netgate mock. This document does not describe the planned peer
+    management routes in the master specification or a production Sentinel
+    adapter.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Optional local mock listener; disabled unless explicitly enabled
+paths:
+  /api/netgate/v1/status:
+    get:
+      operationId: getStatus
+      summary: Read the current mock egress status
+      description: >-
+        Requires an AdminAuthorizer supplied by a trusted integration. The
+        standalone local binary has no authorizer and therefore denies this
+        request with 401. With the mock driver, egress_ready is always false.
+        This path does not accept query parameters.
+      responses:
+        '200':
+          description: Current driver status
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AdminAuthRequired'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '502':
+          $ref: '#/components/responses/DriverError'
+  /api/netgate/v1/sentinel/nodes:
+    get:
+      operationId: listSentinelNodes
+      summary: List mock Sentinel nodes
+      description: >-
+        Filters are optional and each may appear at most once. Query names and
+        values must use their literal ASCII form; percent escapes, plus signs,
+        empty values or query pairs, unknown filters, and duplicate filters
+        are rejected.
+        The mock sorts by latency ascending, bandwidth descending, price
+        ascending, then node id ascending for a stable total order.
+      parameters:
+        - name: country
+          in: query
+          required: false
+          allowEmptyValue: false
+          schema:
+            type: string
+            pattern: '^[A-Z]{2}$'
+          description: Two-letter uppercase country code, for example CH.
+        - name: proto
+          in: query
+          required: false
+          allowEmptyValue: false
+          schema:
+            $ref: '#/components/schemas/Protocol'
+          description: Literal protocol filter; values are not URL-encoded.
+        - name: max_price_udvpn
+          in: query
+          required: false
+          allowEmptyValue: false
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 18446744073709551615
+          description: Inclusive maximum mock price, as a base-10 unsigned integer.
+      responses:
+        '200':
+          description: Filtered mock nodes
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodesResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AdminAuthRequired'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '502':
+          $ref: '#/components/responses/DriverError'
+  /api/netgate/v1/sentinel/connect:
+    post:
+      operationId: connectSentinelMock
+      summary: Select a mock node
+      description: >-
+        The mock records an in-memory selection only. It never opens a tunnel,
+        never reports egress ready, and never enables client traffic. The
+        request must be one UTF-8 JSON object with unique member names, no
+        unknown properties, and a body no larger than 16 KiB. Requires a
+        trusted injected AdminAuthorizer; the standalone binary denies all
+        requests. This path does not accept query parameters.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectRequest'
+      responses:
+        '202':
+          description: Mock node selection accepted; no tunnel was opened
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AdminAuthRequired'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/NodeNotFound'
+        '502':
+          $ref: '#/components/responses/DriverError'
+  /api/netgate/v1/sentinel/disconnect:
+    post:
+      operationId: disconnectSentinelMock
+      summary: Clear the mock node selection
+      description: >-
+        Clears only the in-memory mock selection. The kill switch remains
+        armed. No network connection or tunnel is changed. This path does not
+        accept query parameters.
+      responses:
+        '200':
+          description: Mock selection cleared
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisconnectResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AdminAuthRequired'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '502':
+          $ref: '#/components/responses/DriverError'
+components:
+  headers:
+    NoStore:
+      description: Prevents clients and intermediaries from caching this response.
+      schema:
+        type: string
+        const: no-store
+  schemas:
+    Protocol:
+      type: string
+      enum: [v2ray, wireguard]
+    Node:
+      type: object
+      additionalProperties: false
+      required: [id, country, protocol, latency_ms, bandwidth_mbps, price_udvpn]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._-]+$'
+        country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+        protocol:
+          $ref: '#/components/schemas/Protocol'
+        latency_ms:
+          type: integer
+          minimum: 0
+        bandwidth_mbps:
+          type: integer
+          minimum: 0
+        price_udvpn:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+    Status:
+      type: object
+      additionalProperties: false
+      required: [driver, kill_switch, egress_ready, active_node, wallet_balance_udvpn, active_peers]
+      properties:
+        driver:
+          type: string
+        kill_switch:
+          const: armed
+        egress_ready:
+          const: false
+        active_node:
+          oneOf:
+            - $ref: '#/components/schemas/Node'
+            - type: 'null'
+        wallet_balance_udvpn:
+          oneOf:
+            - type: integer
+              minimum: 0
+            - type: 'null'
+        active_peers:
+          type: integer
+          const: 0
+    NodesResponse:
+      type: object
+      additionalProperties: false
+      required: [nodes, driver, simulated]
+      properties:
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Node'
+        driver:
+          type: string
+          const: mock
+        simulated:
+          const: true
+    ConnectRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        node_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._-]+$'
+        auto_best:
+          type: boolean
+        country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+        proto:
+          $ref: '#/components/schemas/Protocol'
+        max_price_udvpn:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+      oneOf:
+        - required: [node_id]
+          not:
+            properties:
+              auto_best:
+                const: true
+            required: [auto_best]
+        - required: [auto_best]
+          properties:
+            auto_best:
+              const: true
+          not:
+            required: [node_id]
+    ConnectResponse:
+      type: object
+      additionalProperties: false
+      required: [driver, state, kill_switch, egress_ready, node]
+      properties:
+        driver:
+          type: string
+          const: mock
+        state:
+          const: selected_mock
+        kill_switch:
+          const: armed
+        egress_ready:
+          const: false
+        node:
+          $ref: '#/components/schemas/Node'
+    DisconnectResponse:
+      type: object
+      additionalProperties: false
+      required: [state, kill_switch]
+      properties:
+        state:
+          const: disconnected
+        kill_switch:
+          const: armed
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum:
+            - admin_auth_required
+            - not_found
+            - method_not_allowed
+            - unsupported_media_type
+            - invalid_query
+            - duplicate_filter
+            - invalid_filter
+            - invalid_country
+            - invalid_protocol
+            - invalid_max_price
+            - invalid_json
+            - choose_node_or_auto_best
+            - invalid_node_id
+            - body_too_large
+            - node_not_found
+            - driver_error
+  responses:
+    AdminAuthRequired:
+      description: Trusted admin authorization is absent or denied.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            default:
+              value:
+                error: admin_auth_required
+    MethodNotAllowed:
+      description: The path exists but does not support this HTTP method.
+      headers:
+        Allow:
+          description: The method supported by this path.
+          schema:
+            type: string
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            default:
+              value:
+                error: method_not_allowed
+    InvalidRequest:
+      description: Query or JSON request is malformed or contains an invalid field.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    BodyTooLarge:
+      description: The request body exceeds 16 KiB.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            default:
+              value:
+                error: body_too_large
+    UnsupportedMediaType:
+      description: The request body is not application/json with UTF-8 encoding.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            default:
+              value:
+                error: unsupported_media_type
+    NodeNotFound:
+      description: No mock node matches the requested ID and filters.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            default:
+              value:
+                error: node_not_found
+    DriverError:
+      description: The current in-memory driver returned an error.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            default:
+              value:
+                error: driver_error
