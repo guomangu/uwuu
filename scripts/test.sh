@@ -14,7 +14,10 @@ MEMORY_MAX=1536M
 MEMORY_SWAP_MAX=0
 TASKS_MAX=64
 NODE_OPTIONS=--max-old-space-size=768
-USAGE='Usage: scripts/test.sh [--help|--preflight]'
+STEP_TIMEOUT=30m
+WEB_TARGET_TIMEOUT=10m
+TIMEOUT_GRACE=20s
+USAGE='Usage: scripts/test.sh [--help|--preflight|--web-unit <test-file>...]'
 
 fail() {
   printf 'test: %s\n' "$*" >&2
@@ -108,7 +111,7 @@ verify_scope_support() {
 
 run_checks() {
   local go_version go_major go_minor
-  for tool in bash node yarn go flutter; do
+  for tool in bash node yarn go flutter timeout; do
     command -v "$tool" >/dev/null 2>&1 || fail "required tool '$tool' is missing; install prerequisites manually and retry"
   done
 
@@ -138,7 +141,9 @@ run_checks() {
     local label="$1" directory="$2"
     shift 2
     printf '\n== %s ==\n' "$label"
-    if ! (cd -- "$directory" && "$@"); then fail "step failed: $label"; fi
+    if ! (cd -- "$directory" && timeout --signal=INT --kill-after="$TIMEOUT_GRACE" "$STEP_TIMEOUT" "$@"); then
+      fail "step failed or timed out: $label (limit $STEP_TIMEOUT)"
+    fi
   }
 
   run_step 'Web unit tests' "$WEB_DIR" yarn test:unit --maxWorkers=1
@@ -151,11 +156,36 @@ run_checks() {
   printf '\nAll configured E2EE checks passed.\n'
 }
 
+validate_web_test_targets() {
+  WEB_TEST_TARGETS=()
+  (($# > 0)) || fail 'at least one Web test file is required'
+  for target in "$@"; do
+    [[ "$target" != *'..'* ]] || fail 'Web test paths may not contain parent-directory components'
+    case "$target" in
+      tests/*|services/*) ;;
+      *) fail "Web test path must be under tests/ or services/: $target" ;;
+    esac
+    [[ "$target" =~ \.(test|spec)\.ts$ ]] || fail "Web test path must end in .test.ts or .spec.ts: $target"
+    [[ -f "$WEB_DIR/$target" && ! -L "$WEB_DIR/$target" ]] || fail "Web test file not found or symlinked: $target"
+    WEB_TEST_TARGETS+=("$target")
+  done
+}
+
+check_web_test_prerequisites() {
+  for tool in node yarn timeout; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required tool '$tool' is missing"
+  done
+  [[ -f "$WEB_DIR/package.json" ]] || fail "Web project not found: $WEB_DIR/package.json"
+  [[ -x "$WEB_DIR/node_modules/.bin/vitest" ]] || fail 'Web dependencies are missing (vitest not found)'
+  node -e 'const [major] = process.versions.node.split(".").map(Number); process.exit(major >= 22 ? 0 : 1)' \
+    || fail 'Node.js 22 or newer is required by the Web project'
+}
+
 mode="${1:-}"
 case "$mode" in
   --help|-h)
     [[ "$#" -eq 1 ]] || fail "$USAGE"
-    printf '%s\n' "$USAGE" 'Runs Web tests/type-check/build, Netgate Go tests/vet, and Flutter analyze/tests in a verified cgroup v2 systemd scope.'
+    printf '%s\n' "$USAGE" 'Runs the full Web/Go/Flutter suite in a verified cgroup v2 scope, with a 30-minute cap per check step.' 'The --web-unit mode runs selected Web test files in the same scope with a 10-minute cap.'
     exit 0
     ;;
   --verify-scope)
@@ -173,6 +203,19 @@ case "$mode" in
     [[ "$#" -eq 1 ]] || fail "$USAGE"
     verify_scope_support
     printf 'Bounded test scope verified. MemAvailable threshold is still checked before build/tests.\n'
+    exit 0
+    ;;
+  --web-unit)
+    [[ "$#" -ge 2 ]] || fail "$USAGE"
+    shift
+    validate_web_test_targets "$@"
+    check_mem_available
+    check_web_test_prerequisites
+    verify_scope_support
+    scope_args
+    run_scope timeout --signal=INT --kill-after="$TIMEOUT_GRACE" "$WEB_TARGET_TIMEOUT" \
+      yarn --cwd "$WEB_DIR" test:unit --maxWorkers=1 "${WEB_TEST_TARGETS[@]}" \
+      || fail "bounded targeted Web unit tests failed or timed out (limit $WEB_TARGET_TIMEOUT)"
     exit 0
     ;;
   '')
