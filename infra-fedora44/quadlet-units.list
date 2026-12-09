@@ -1,0 +1,3 @@
+# Exact systemd unit names for E2EE-owned Quadlets installed in the user
+# manager, one e2ee-*.service or cloudmix-*.service per line. Keep empty until
+# this repository ships an audited Quadlet profile; never add another project's units.

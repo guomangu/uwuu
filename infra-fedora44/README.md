@@ -1,6 +1,6 @@
 # Déploiement Fedora 44
 
-Emplacement réservé aux Quadlets et à la configuration Caddy. `start.sh` utilise les services de développement locaux tant qu'aucun fichier `cloudmix-*.container` n'est installé dans `~/.config/containers/systemd/`. Les unités de production ne seront créées qu'après définition du domaine, des secrets, des volumes, des règles de pare-feu et des tests d'isolation.
+Emplacement réservé aux Quadlets et à la configuration Caddy. `./start.sh` démarre toujours le profil de développement local sur loopback; il ne détecte ni ne démarre des Quadlets. `./stop.sh` arrête les définitions Quadlet livrées par ce dossier et les noms explicitement inscrits dans [`quadlet-units.list`](./quadlet-units.list), sans les désactiver ni supprimer les données. Le manifeste reste vide jusqu’à validation d’un profil. Les unités de déploiement ne seront créées qu'après définition du domaine, des secrets, des volumes, des règles de pare-feu et des tests d'isolation.
 
 La topologie Sentinel v5 et son exigence d’espace réseau partagé entre `sing-box` et `egress-sentinel` sont précisées dans la [spécification maître](../docs/plan/sp_cification_ma_tre_contexte_agent_autonome_cloudmixnetflix_hoodik_e2ee_passerelle_sentinel_dvpn.md#31-contraintes-système-fedora-44) et l’[audit cloudmix-netgate](../cloudmix-netgate/README.md). Elles ne sont pas déployées : vérifier d’abord la configuration Quadlet rootless et les scénarios fail-closed.
 

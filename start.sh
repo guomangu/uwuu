@@ -1,72 +1,64 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -f "$SCRIPT_DIR/hoodik/Cargo.toml" ]]; then ROOT="$SCRIPT_DIR"; else ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"; fi
-UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd"
-loginctl enable-linger "$(id -un)" 2>/dev/null || true
-unit_user_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-mkdir -p "$unit_user_dir"
 
-if [[ -d "$UNIT_DIR" ]] && compgen -G "$UNIT_DIR/cloudmix-*.container" >/dev/null; then
-  mapfile -t units < <(find "$UNIT_DIR" -maxdepth 1 -type f -name 'cloudmix-*.container' -printf '%f\n' | sed 's/\.container$/.service/')
-else
-  # Local development mode: expose the Hoodik dev API and PWA only on loopback.
-  cat > "$unit_user_dir/cloudmix-dev-api.service" <<UNIT
-[Unit]
-Description=Cloudmix local Hoodik development API
-After=network.target
-StartLimitIntervalSec=0
+usage() {
+  cat <<'USAGE'
+Usage:
+  ./start.sh [--media]          Start the safe local development services
+  ./start.sh local [--media]    Start the safe local development services
+  ./start.sh quadlet            Start only with an explicit mock-only Quadlet profile; otherwise refuses
+  ./start.sh test               Run the local validation suite
+  ./start.sh status             Show local service status
+  ./start.sh logs               Follow service logs
+  ./start.sh stop               Stop the managed services
 
-[Service]
-Type=simple
-WorkingDirectory=$ROOT/hoodik
-Environment=PATH=$HOME/.cargo/bin:$HOME/.local/bin:/usr/bin:/bin
-Environment=DATA_DIR=$HOME/.local/share/cloudmix-dev/data
-Environment=HTTP_ADDRESS=127.0.0.1
-Environment=HTTP_PORT=5443
-Environment=APP_URL=http://127.0.0.1:5443
-Environment=APP_CLIENT_URL=http://localhost:5173
-Environment=OPENSSL_NO_VENDOR=1
-Environment=SSL_DISABLED=true
-ExecStart=$HOME/.cargo/bin/cargo run --bin hoodik
-Restart=always
-RestartSec=5s
+Builds and tests require at least 2 GiB of MemAvailable. Local and test
+processes use the e2ee-cloudmix-local.slice limits: CPUQuota=150%, MemoryHigh=1G,
+MemoryMax=1536M, MemorySwapMax=0 and TasksMax=64. Cargo, Vitest and Go use one
+job/worker; Node is limited to a 768 MiB heap. GPU visibility is disabled;
+device access is closed when the systemd manager supports it. No unbounded
+fallback is used when the required cgroup limits cannot be applied.
+USAGE
+}
 
-[Install]
-WantedBy=default.target
-UNIT
-  cat > "$unit_user_dir/cloudmix-dev-web.service" <<UNIT
-[Unit]
-Description=Cloudmix local Hoodik web development server
-After=network.target cloudmix-dev-api.service
-StartLimitIntervalSec=0
-
-[Service]
-Type=simple
-WorkingDirectory=$ROOT/hoodik
-Environment=PATH=$HOME/.cargo/bin:$HOME/.local/bin:/usr/bin:/bin
-ExecStart=$HOME/.local/bin/yarn workspace @hoodik/web run dev --host 127.0.0.1
-Restart=always
-RestartSec=5s
-
-[Install]
-WantedBy=default.target
-UNIT
-  units=(cloudmix-dev-api.service cloudmix-dev-web.service)
+command="local"
+if (($# > 0)) && [[ "$1" != --media ]]; then
+  command="$1"
+  shift
 fi
 
-for unit in "${units[@]}"; do
-  dropin="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/${unit}.d"
-  mkdir -p "$dropin"
-  cat > "$dropin/always-restart.conf" <<'UNIT'
-[Unit]
-StartLimitIntervalSec=0
-
-[Service]
-Restart=always
-RestartSec=5s
-UNIT
-done
-systemctl --user daemon-reload
-systemctl --user enable --now "${units[@]}"
-systemctl --user --no-pager --full status "${units[@]}"
+case "$command" in
+  -h|--help|help)
+    (($# == 0)) || { usage >&2; exit 2; }
+    usage
+    exit 0
+    ;;
+  local)
+    for argument in "$@"; do
+      [[ "$argument" == --media ]] || { usage >&2; exit 2; }
+    done
+    exec "$SCRIPT_DIR/scripts/start.sh" local "$@"
+    ;;
+  quadlet)
+    (($# == 0)) || { usage >&2; exit 2; }
+    exec "$SCRIPT_DIR/scripts/start.sh" quadlet
+    ;;
+  test)
+    (($# == 0)) || { usage >&2; exit 2; }
+    exec "$SCRIPT_DIR/scripts/test.sh"
+    ;;
+  status|logs)
+    (($# == 0)) || { usage >&2; exit 2; }
+    exec "$SCRIPT_DIR/scripts/start.sh" "$command"
+    ;;
+  stop)
+    (($# == 0)) || { usage >&2; exit 2; }
+    exec "$SCRIPT_DIR/scripts/stop.sh"
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

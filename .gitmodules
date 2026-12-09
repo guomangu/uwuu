@@ -1,0 +1,6 @@
+[submodule "hoodik"]
+	path = hoodik
+	url = https://github.com/hudikhq/hoodik.git
+[submodule "hoodik-client"]
+	path = hoodik-client
+	url = https://github.com/hudikhq/hoodik-client.git
