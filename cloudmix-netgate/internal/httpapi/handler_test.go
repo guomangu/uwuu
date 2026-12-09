@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -306,6 +307,53 @@ func TestMutationRateLimitUsesSocketClientAddress(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("independent socket address with spoofed forwarding header was limited: %d %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestMutationRateLimitCannotBeBypassedWithForwardedHeaders(t *testing.T) {
+	handler := &Handler{
+		driver:          egress.NewMockDriver(),
+		authorizer:      AdminAuthorizerFunc(func(*http.Request) error { return nil }),
+		mutationLimiter: newMutationRateLimiter(1, time.Minute),
+	}
+	for index, forwardedFor := range []string{"198.51.100.1", "203.0.113.8"} {
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, basePath+"/sentinel/disconnect", nil)
+		req.RemoteAddr = "192.0.2.10:4321"
+		req.Header.Set("X-Forwarded-For", forwardedFor)
+		handler.ServeHTTP(recorder, req)
+
+		if index == 0 && recorder.Code != http.StatusOK {
+			t.Fatalf("first mutation status = %d, want 200: %s", recorder.Code, recorder.Body)
+		}
+		if index == 1 && (recorder.Code != http.StatusTooManyRequests || responseError(t, recorder) != "rate_limited") {
+			t.Fatalf("forwarded address changed limiter identity: %d %s", recorder.Code, recorder.Body)
+		}
+	}
+}
+
+func TestMutationRateLimiterExpiresEntriesAndFailsClosedAtCapacity(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	limiter := newMutationRateLimiter(1, time.Minute)
+	if !limiter.allow("192.0.2.1", start) || limiter.allow("192.0.2.1", start.Add(time.Second)) {
+		t.Fatal("rate limit did not allow exactly one request in the window")
+	}
+	if !limiter.allow("192.0.2.1", start.Add(time.Minute)) {
+		t.Fatal("expired rate limit entry was not reset at the window boundary")
+	}
+
+	bounded := newMutationRateLimiter(1, time.Minute)
+	for i := 0; i < maxTrackedRateLimitClients; i++ {
+		client := fmt.Sprintf("192.0.2.%d", i+1)
+		if !bounded.allow(client, start) {
+			t.Fatalf("client %d was rejected before the tracking cap", i+1)
+		}
+	}
+	if bounded.allow("198.51.100.1", start) {
+		t.Fatal("new client was allowed after the bounded identity map filled")
+	}
+	if !bounded.allow("198.51.100.1", start.Add(time.Minute)) {
+		t.Fatal("expired client identities were not reclaimed")
 	}
 }
 
