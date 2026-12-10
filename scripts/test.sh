@@ -23,7 +23,7 @@ FLUTTER_TARGET_TIMEOUT=10m
 SCRIPT_UNIT_TIMEOUT=10m
 RUST_TEST_TIMEOUT=30m
 TIMEOUT_GRACE=20s
-USAGE='Usage: scripts/test.sh [--help|--preflight|--web-unit <test-file>... [--name-pattern <regex>]|--script-unit <path>|--flutter-test-file <path>|--rust-test <storage|shares> [filter]|--web-type-check|--web-build|--web-build-unminified|--go-test|--go-vet|--flutter-analyze|--flutter-test]'
+USAGE='Usage: scripts/test.sh [--help|--preflight|--web-unit <test-file>... [--name-pattern <regex>]|--script-unit <path>|--flutter-test-file <path>|--rust-test <auth|storage|shares> [filter]|--web-type-check|--web-build|--web-build-unminified|--go-test|--go-vet|--flutter-analyze|--flutter-test]'
 
 fail() {
   printf 'test: %s\n' "$*" >&2
@@ -169,6 +169,7 @@ run_checks() {
   run_step 'Web unit tests' "$WEB_DIR" yarn test:unit --maxWorkers=1
   run_step 'Web type check' "$WEB_DIR" yarn type-check
   run_step 'Web production build' "$WEB_DIR" yarn build
+  run_step 'Hoodik auth Rust tests' "$ROOT/hoodik" cargo test --offline --jobs=1 --locked --package auth --lib
   run_step 'Hoodik storage Rust tests' "$ROOT/hoodik" cargo test --offline --jobs=1 --locked --package storage --lib
   run_step 'Hoodik shared-file Rust tests' "$ROOT/hoodik" cargo test --offline --jobs=1 --locked --package shares --lib
   run_step 'Netgate Go tests (offline dependency resolution)' "$NETGATE_DIR" go test -p 1 ./...
@@ -320,8 +321,8 @@ validate_flutter_test_file() {
 validate_rust_test_args() {
   local package="$1" filter="${2:-}"
   case "$package" in
-    storage|shares) ;;
-    *) fail "Rust test package must be one of: storage, shares (got '$package')" ;;
+    auth|storage|shares) ;;
+    *) fail "Rust test package must be one of: auth, storage, shares (got '$package')" ;;
   esac
   [[ -z "$filter" || ( "$filter" != -* && "$filter" != *$'\n'* ) ]] || \
     fail 'Rust test filter must be a single non-option argument'
@@ -338,7 +339,7 @@ case "$mode" in
     printf '%s\n' "$USAGE" 'Runs the full Web/Rust/Go/Flutter suite in a verified cgroup v2 scope, with a 30-minute cap per check step.' 'The --web-unit mode runs selected Web test files in the same scope with a 10-minute cap; --name-pattern optionally filters test names.'
     printf '%s\n' 'The --script-unit mode runs one regular, non-symlink .sh file under scripts/tests/ via bash in the same bounded scope with a 10-minute cap.'
     printf '%s\n' 'The --flutter-test-file mode runs one regular, non-symlink .dart file under hoodik-client/test in the same bounded scope with a 10-minute cap.'
-    printf '%s\n' 'The --rust-test mode runs only the storage or shares Cargo package offline with one job and a 30-minute cap; an optional test-name filter is accepted.'
+    printf '%s\n' 'The --rust-test mode runs only the auth, storage or shares Cargo package offline with one job and a 30-minute cap; an optional test-name filter is accepted.'
     printf '%s\n' 'The --web-type-check, --web-build, --go-test, --go-vet, --flutter-analyze and --flutter-test modes each run one step in the same bounded scope with a 30-minute cap.'
     printf '%s\n' 'The --web-build-unminified diagnostic runs Vite with --minify false under the same guards and timeout; it does not validate the production build.'
     exit 0

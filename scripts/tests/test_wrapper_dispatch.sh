@@ -27,7 +27,7 @@ assert_rejected() {
 "$TIMEOUT_BIN" 15s "$SCRIPT" --help >"$TEMP_DIR/help"
 grep -Fq -- '--script-unit <path>' "$TEMP_DIR/help" || fail 'help does not document --script-unit'
 grep -Fq -- '--flutter-test-file <path>' "$TEMP_DIR/help" || fail 'help does not document --flutter-test-file'
-grep -Fq -- '--rust-test <storage|shares> [filter]' "$TEMP_DIR/help" || fail 'help does not document --rust-test'
+grep -Fq -- '--rust-test <auth|storage|shares> [filter]' "$TEMP_DIR/help" || fail 'help does not document --rust-test'
 
 assert_rejected 'traversal path' --script-unit scripts/tests/../test.sh
 grep -Fq 'script unit path must be a .sh file under scripts/tests/' "$TEMP_DIR/output" || fail 'traversal rejection message missing'
@@ -60,7 +60,7 @@ grep -Fq 'Flutter test must be a regular non-symlink file' "$TEMP_DIR/output" ||
 rm -f -- "$FLUTTER_TEST_SYMLINK"
 
 assert_rejected 'unknown Rust package' --rust-test hoodik
-grep -Fq 'Rust test package must be one of: storage, shares' "$TEMP_DIR/output" || \
+grep -Fq 'Rust test package must be one of: auth, storage, shares' "$TEMP_DIR/output" || \
   fail 'unknown Rust package rejection message missing'
 assert_rejected 'missing Rust package' --rust-test
 grep -Fq 'Usage: scripts/test.sh' "$TEMP_DIR/output" || fail 'missing Rust package usage message missing'
@@ -123,6 +123,17 @@ printf '%s\n' "$@" >"$FAKE_CARGO_ARGS"
 exit "${FAKE_CARGO_EXIT:-0}"
 MOCK
 chmod +x "$TEMP_DIR/fake-cargo/bin/cargo"
+if PATH="$TEMP_DIR/fake-cargo/bin:$PATH" FAKE_CARGO_ARGS="$TEMP_DIR/cargo.args" \
+  "$TIMEOUT_BIN" 15s "$SCRIPT" --run-scoped --rust-test auth negative_user_quota \
+  >"$TEMP_DIR/output" 2>&1; then
+  :
+else
+  fail 'auth Rust package dispatch was rejected'
+fi
+grep -Fxq -- 'auth' "$TEMP_DIR/cargo.args" || fail 'Rust dispatch omitted the auth package'
+grep -Fxq -- 'negative_user_quota' "$TEMP_DIR/cargo.args" || \
+  fail 'Rust dispatch omitted the auth quota test filter'
+
 if PATH="$TEMP_DIR/fake-cargo/bin:$PATH" FAKE_CARGO_ARGS="$TEMP_DIR/cargo.args" FAKE_CARGO_EXIT=37 \
   "$TIMEOUT_BIN" 15s "$SCRIPT" --run-scoped --rust-test storage quota_filter \
   >"$TEMP_DIR/output" 2>&1; then

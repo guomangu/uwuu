@@ -72,6 +72,10 @@ jobs:
         with:
           toolchain: stable
 
+      - name: Test authentication claims and policy
+        working-directory: hoodik
+        run: cargo test --locked --package auth --lib
+
       - name: Test storage repository and route contracts
         working-directory: hoodik
         run: cargo test --locked --package storage --lib
