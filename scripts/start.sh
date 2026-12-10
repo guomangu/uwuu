@@ -4,10 +4,14 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-API_UNIT=e2ee-cloudmix-dev-api.service
-WEB_UNIT=e2ee-cloudmix-dev-web.service
-SLICE_UNIT=e2ee-cloudmix-local.slice
+CHECKOUT_ID="$(printf '%s' "$ROOT" | sha256sum | awk '{print $1}')"
+API_UNIT="e2ee-cloudmix-$CHECKOUT_ID-dev-api.service"
+WEB_UNIT="e2ee-cloudmix-$CHECKOUT_ID-dev-web.service"
+SLICE_UNIT="e2ee-cloudmix-local-$CHECKOUT_ID.slice"
+LEGACY_API_UNIT=e2ee-cloudmix-dev-api.service
+LEGACY_WEB_UNIT=e2ee-cloudmix-dev-web.service
 MIN_AVAILABLE_KB=$((2 * 1024 * 1024))
+CGROUP_ROOT=/sys/fs/cgroup
 
 usage() {
   cat <<'USAGE'
@@ -117,7 +121,7 @@ verify_resource_slice() {
   local control_group cgroup_dir actual device_policy
   control_group="$(systemctl --user show "$SLICE_UNIT" --property=ControlGroup --value)"
   [[ -n "$control_group" ]] || return 1
-  cgroup_dir="/sys/fs/cgroup$control_group"
+  cgroup_dir="$CGROUP_ROOT$control_group"
   [[ -d "$cgroup_dir" ]] || return 1
   for pair in \
     'cpu.max|150000 100000' \
@@ -135,6 +139,48 @@ verify_resource_slice() {
     [[ "$device_policy" == closed ]] || return 1
   fi
   return 0
+}
+
+verify_service_cgroups() {
+  local slice_group slice_dir unit service_group service_dir
+  slice_group="$(systemctl --user show "$SLICE_UNIT" --property=ControlGroup --value)"
+  [[ -n "$slice_group" ]] || return 1
+  slice_dir="$CGROUP_ROOT$slice_group"
+  [[ -d "$slice_dir" ]] || return 1
+  for unit in "$API_UNIT" "$WEB_UNIT"; do
+    [[ "$(systemctl --user show "$unit" --property=WorkingDirectory --value)" == "$ROOT/hoodik" ]] || return 1
+    service_group="$(systemctl --user show "$unit" --property=ControlGroup --value)"
+    # A Slice= override in a unit drop-in can move a service out of the
+    # verified slice. Require the effective cgroup to remain below it.
+    [[ "$service_group" == "$slice_group"/* ]] || return 1
+    service_dir="$CGROUP_ROOT$service_group"
+    [[ -d "$service_dir" ]] || return 1
+  done
+}
+
+verify_service_slice_properties() {
+  local unit effective_slice working_directory
+  for unit in "$API_UNIT" "$WEB_UNIT"; do
+    effective_slice="$(systemctl --user show "$unit" --property=Slice --value 2>/dev/null)" || return 1
+    [[ "$effective_slice" == "$SLICE_UNIT" ]] || return 1
+    working_directory="$(systemctl --user show "$unit" --property=WorkingDirectory --value 2>/dev/null)" || return 1
+    [[ "$working_directory" == "$ROOT/hoodik" ]] || return 1
+  done
+}
+
+refuse_legacy_units_from_other_checkout() {
+  local unit state working_directory
+  for unit in "$LEGACY_API_UNIT" "$LEGACY_WEB_UNIT"; do
+    state="$(systemctl --user show "$unit" --property=LoadState --value 2>/dev/null || true)"
+    [[ "$state" == loaded ]] || continue
+    working_directory="$(systemctl --user show "$unit" --property=WorkingDirectory --value 2>/dev/null || true)"
+    if [[ "$working_directory" != "$ROOT/hoodik" ]]; then
+      echo "error: legacy unit $unit is loaded from another checkout; refusing to reuse its shared name" >&2
+      exit 1
+    fi
+    echo "error: legacy unit $unit belongs to this checkout; stop it with ./stop.sh before using per-checkout units" >&2
+    exit 1
+  done
 }
 
 write_local_units() {
@@ -256,6 +302,7 @@ start_local() {
   fi
 
   require_user_systemd
+  refuse_legacy_units_from_other_checkout
   require_resource_control
   command -v curl >/dev/null 2>&1 || {
     echo "error: curl is required for local readiness checks; run ./install.sh" >&2
@@ -263,6 +310,10 @@ start_local() {
   }
   write_local_units "$media_enabled"
   systemctl --user daemon-reload
+  if ! verify_service_slice_properties; then
+    echo "error: an effective unit definition or drop-in moves a local service outside its checkout slice; refusing to start" >&2
+    exit 1
+  fi
   systemctl --user start "$SLICE_UNIT" || {
     echo "error: systemd could not enforce the bounded local resource slice; no service was started" >&2
     exit 1
@@ -275,6 +326,17 @@ start_local() {
   # Reload changed unit definitions and restart active services so toggling
   # --media or editing local settings takes effect on the next start command.
   systemctl --user restart "$API_UNIT" "$WEB_UNIT"
+  if ! verify_service_cgroups; then
+    # Stop only these per-checkout units, and only while their effective
+    # working directories still prove ownership. Never stop the shared slice.
+    for unit in "$API_UNIT" "$WEB_UNIT"; do
+      if [[ "$(systemctl --user show "$unit" --property=WorkingDirectory --value 2>/dev/null || true)" == "$ROOT/hoodik" ]]; then
+        systemctl --user stop "$unit" >/dev/null 2>&1 || true
+      fi
+    done
+    echo "error: local services escaped the verified resource slice or lost checkout ownership; refusing to leave them running" >&2
+    exit 1
+  fi
   wait_for_http 'Hoodik API liveness' 'http://127.0.0.1:5443/api/liveness'
   wait_for_http 'Hoodik API readiness' 'http://127.0.0.1:5443/api/readiness'
   wait_for_http 'Web app' 'http://127.0.0.1:5173/'
@@ -329,6 +391,7 @@ show_logs() {
   journalctl --user "${journal_args[@]}" --follow
 }
 
+main() {
 mode="${1:-local}"
 if (($#)); then shift; fi
 
@@ -363,3 +426,8 @@ case "$mode" in
     exit 2
     ;;
 esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

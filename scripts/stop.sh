@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-API_UNIT=e2ee-cloudmix-dev-api.service
-WEB_UNIT=e2ee-cloudmix-dev-web.service
-SLICE_UNIT=e2ee-cloudmix-local.slice
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+CHECKOUT_ID="$(printf '%s' "$ROOT" | sha256sum | awk '{print $1}')"
+API_UNIT="e2ee-cloudmix-$CHECKOUT_ID-dev-api.service"
+WEB_UNIT="e2ee-cloudmix-$CHECKOUT_ID-dev-web.service"
+LEGACY_API_UNIT=e2ee-cloudmix-dev-api.service
+LEGACY_WEB_UNIT=e2ee-cloudmix-dev-web.service
 QUADLET_SOURCE_DIR="$ROOT/infra-fedora44"
 QUADLET_MANIFEST="$QUADLET_SOURCE_DIR/quadlet-units.list"
 
@@ -19,9 +21,9 @@ declare -A known_units=()
 known_units["$API_UNIT"]=1
 known_units["$WEB_UNIT"]=1
 
-# Clean up the exact names used by the earlier local launcher only if the
-# loaded unit's working directory proves it belongs to this checkout.
-for legacy_unit in cloudmix-dev-api.service cloudmix-dev-web.service; do
+# Clean up units from the previous launcher only when their effective
+# WorkingDirectory proves they belong to this checkout.
+for legacy_unit in "$LEGACY_API_UNIT" "$LEGACY_WEB_UNIT" cloudmix-dev-api.service cloudmix-dev-web.service; do
   legacy_directory="$(systemctl --user show "$legacy_unit" --property=WorkingDirectory --value 2>/dev/null || true)"
   if [[ "$legacy_directory" == "$ROOT/hoodik" ]]; then
     known_units["$legacy_unit"]=1
@@ -59,7 +61,18 @@ mapfile -t units < <(printf '%s\n' "${!known_units[@]}" | sort)
 loaded=()
 for unit in "${units[@]}"; do
   state="$(systemctl --user show "$unit" --property=LoadState --value 2>/dev/null || true)"
-  [[ "$state" == loaded ]] && loaded+=("$unit")
+  [[ "$state" == loaded ]] || continue
+  case "$unit" in
+    "$API_UNIT"|"$WEB_UNIT")
+      working_directory="$(systemctl --user show "$unit" --property=WorkingDirectory --value 2>/dev/null || true)"
+      if [[ "$working_directory" != "$ROOT/hoodik" ]]; then
+        echo "stop: refusing to stop $unit because its WorkingDirectory does not prove ownership by this checkout" >&2
+        exit 1
+      fi
+      loaded+=("$unit")
+      ;;
+    *) loaded+=("$unit") ;;
+  esac
 done
 
 if ((${#loaded[@]})); then
@@ -76,17 +89,5 @@ else
   echo 'Aucun service local ou Quadlet du projet n’était chargé.'
 fi
 
-slice_state="$(systemctl --user show "$SLICE_UNIT" --property=ActiveState --value 2>/dev/null || true)"
-if [[ "$slice_state" == active ]]; then
-  systemctl --user stop "$SLICE_UNIT"
-fi
-slice_state="$(systemctl --user show "$SLICE_UNIT" --property=ActiveState --value 2>/dev/null || true)"
-[[ "$slice_state" != active ]] || { printf 'stop: %s est encore active\n' "$SLICE_UNIT" >&2; exit 1; }
-legacy_slice_description="$(systemctl --user show cloudmix-local.slice --property=Description --value 2>/dev/null || true)"
-if [[ "$legacy_slice_description" == 'Bounded local E2EE development resource slice' ]]; then
-  legacy_slice_state="$(systemctl --user show cloudmix-local.slice --property=ActiveState --value 2>/dev/null || true)"
-  if [[ "$legacy_slice_state" == active ]]; then systemctl --user stop cloudmix-local.slice; fi
-  legacy_slice_state="$(systemctl --user show cloudmix-local.slice --property=ActiveState --value 2>/dev/null || true)"
-  [[ "$legacy_slice_state" != active ]] || { echo 'stop: cloudmix-local.slice est encore active' >&2; exit 1; }
-fi
+echo 'Les slices restent chargées pour éviter d’arrêter une slice partagée.'
 echo 'Installation, configuration, secrets et données conservés.'

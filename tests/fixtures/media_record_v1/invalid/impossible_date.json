@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-02-30T12:00:00Z",
+  "items": {
+    "node-123": {
+      "node_id": "node-123",
+      "parent_folder_id": "folder-456",
+      "category": "video",
+      "mime_type": "video/mp4",
+      "plaintext_size": 4294967296,
+      "title": "Inception",
+      "original_filename": "Inception.2010.1080p.mp4",
+      "thumb_node_id": null,
+      "created_at": "2026-12-08T20:15:00Z",
+      "tags": [
+        "sci-fi",
+        "favoris"
+      ],
+      "media": {
+        "duration_sec": 8880,
+        "width": 1920,
+        "height": 1080,
+        "video_codec": "avc1",
+        "audio_codec": "mp4a",
+        "series": null,
+        "season": null,
+        "episode": null,
+        "artist": null,
+        "album": null,
+        "track_number": null,
+        "excerpt": null
+      },
+      "playback": {
+        "position_sec": 2535,
+        "completed": false,
+        "last_played_at": "2026-12-08T22:30:00Z"
+      }
+    }
+  }
+}

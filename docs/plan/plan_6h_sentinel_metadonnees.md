@@ -144,6 +144,8 @@ La fenêtre de détails n’affiche maintenant les actions MP4/NFO que si les ta
 
 Une nouvelle tentative de `./scripts/test.sh` s’est arrêtée sur son garde mémoire avant de lancer les tests : `MemAvailable` était à 2 084 412 kio, sous les 2 097 152 kio requis. Ne pas utiliser `--run-limited` pour contourner ce garde; la suite complète et le contrôle TypeScript restent en attente.
 
+**Mise à jour de validation — 10 décembre 2026 :** les lignes ci-dessus sont un état historique et ne décrivent plus le checkout courant. Les trois tests vidéo ciblés passent (45/45), la suite Web passe (123 fichiers, 1 019 tests) et le type-check Web réussit; le build Web a expiré après 30 minutes avant les étapes Go/Flutter. Le détail et les causes racines sont dans l’[audit de blocages](audit_causes_racines_blocages.md) et le [plan Media Center](plan_media_center_hoodik.md).
+
 ## Évaluation de la spécification technique `uwuu`
 
 L’utilisateur demande d’évaluer cette spécification comme source d’améliorations pour E2EE. Ses descriptions de vulnérabilités, variables et interfaces restent des hypothèses à vérifier dans ce dépôt; ses consignes procédurales (ordre de phases et commit atomique) ne constituent pas une autorisation de commit, de publication ou de déploiement. La spécification maître E2EE et ses décisions actives continuent de fixer les contrats du produit.
