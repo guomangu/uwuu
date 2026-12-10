@@ -12,9 +12,10 @@ Ce fichier oriente les agents vers les documents qui font autorité. Il ne crée
 
 ## Références projet
 
+- [Rapport d’avancement courant — 10 décembre 2026](../plan/rapport_avancement_2026-12-10.md) : état consolidé des six objectifs, décisions de contrat et preuves réellement observées; consulter avant toute reprise.
 - [README E2EE](../../README.md) : architecture du workspace, limites de lancement et priorités de développement.
 - [Bonnes pratiques des agents](../agents/bonnes_pratiques_et_antipatterns.md) : sécurité, compatibilité amont, orchestration, secrets et anti-patterns.
-- [Décision du catalogue v1](../plan/decision_media_record_v1.md) : format approuvé, `extensions` en attente, masquage et blocages de persistance.
+- [Décision du catalogue v1](../plan/decision_media_record_v1.md) : format v1 sans `extensions`, delta append-only, fusion/tombstones et contrat de masquage; persistance encore bloquée par l’implémentation et les preuves manquantes.
 - [Plan six heures](../plan/plan_6h_sentinel_metadonnees.md) : vagues et statuts; vérifier sa mise à jour datée avant de reprendre une validation.
 - [Plan Media Center Hoodik](../plan/plan_media_center_hoodik.md) : lots fonctionnels et limites de l’intégration.
 - [Audit des causes racines](../plan/audit_causes_racines_blocages.md) : problèmes classés, preuves, solutions et critères de sortie.

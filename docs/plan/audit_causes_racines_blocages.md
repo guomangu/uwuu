@@ -9,7 +9,7 @@ Les blocages observés ne viennent pas d’une seule cause. Quatre familles se c
 1. **État de session mal raccordé :** le runtime de ce workspace annonce six heures, tandis que le checkpoint Neon installé lit une autre configuration et annonce douze heures; `neon-status` est absent.
 2. **Validation difficile à reprendre :** la chaîne complète reste fail-fast, mais les étapes sont désormais isolables et relançables via le wrapper. Le build diagnostique non-minifié instrumenté termine sous les plafonds de test relevés; la suite Flutter complète termine aussi, avec des échecs golden à résoudre. Les expirations antérieures restent des éléments historiques, pas l’état courant de ces étapes.
 3. **Observabilité MSE incomplète :** des erreurs de lecture vidéo tardives peuvent être ignorées; les tests synthétiques ne modélisent pas plusieurs événements manquants ou erreurs de navigateur.
-4. **Contrats catalogue encore bloquants :** le parseur et les projections locales existent, mais le stockage E2EE reste interdit tant que le chemin des deltas, l’identité et le masquage de l’espace réservé, les extensions et les conflits interappareils ne sont pas tranchés.
+4. **Implémentation catalogue encore bloquante :** la décision du 10 décembre tranche le format des deltas append-only, retire `extensions` du wire v1 et définit l’identité serveur de `/.cloudmix/` ainsi que les règles de conflit/tombstone. Le stockage reste interdit tant que le marqueur, le contrôle d’accès, les exclusions de surface et la fusion Web/Dart ne sont pas implémentés et testés.
 
 ## Liste globale classée
 
@@ -17,7 +17,7 @@ Le rang indique l’ordre d’attention recommandé pour éviter d’abord une f
 
 | Rang | Priorité | Problème | Statut |
 |---:|---|---|---|
-| 1 | P1 | Le catalogue ne peut pas être persisté sans décision maître, identité du dossier réservé et règles de masquage/conflits. | Blocage confirmé par décision active. |
+| 1 | P1 | Le catalogue ne peut pas être persisté sans appliquer les décisions de contrat et prouver le masquage/convergence. | Contrat fixé le 10 décembre; serveur, clients et tests d’exclusion/conflits manquants. |
 | 2 | P1 | Les contrôles de quota additionnaient tailles et usage en `i64` sans contrôle uniforme; certains totaux perdaient aussi la précision via `f64`. | Arithmétique `u128` et parcours streaming exact appliqués; les tests quota storage/shares atteignent et passent leur exécution ciblée. Les tests ne valident pas encore les deux backends réels. |
 | 3 | P1 | Netgate n’a qu’un mock; `kill_switch` ne prouve pas une règle système et le handler générique peut dépasser l’OpenAPI s’il reçoit un autre driver. | Mock-only confirmé; divergence latente, aucun tunnel réel. |
 | 4 | P1 | Les unités locales pouvaient sortir de la slice vérifiée par drop-in; l’arrêt de la slice historique pouvait toucher un autre checkout. | Corrigé et couvert par test simulé; aucun vrai service démarré. |
@@ -30,7 +30,7 @@ Le rang indique l’ordre d’attention recommandé pour éviter d’abord une f
 | 11 | P2 | La CI ne lance aucun job Flutter/Dart, bien que le workflow local du README les inclue. | Absence confirmée; besoin de gate de fusion à décider. |
 | 12 | P2 | Les modèles Web/Dart n’avaient pas de corpus de fixtures commun; précision numérique à vérifier. | Corpus partagé ajouté, Web testé; Dart et précision numérique restent à vérifier. |
 | 13 | P3 | Arbres de travail très modifiés sans baseline propre; toolchains `stable` mutable. | Attribution difficile et risque de reproductibilité. |
-| 14 | P1 | Les données produit (métadonnées, provenance, licences/consentement, champs visibles et confirmation) n’ont pas de contrat maître approuvé. | Blocage actif; conserver suggestions temporaires/locales, sans persistance ni activation fournisseur. |
+| 14 | P1 | Les appels TMDb et les métadonnées hors wire v1 n’ont pas les licences, attribution et consentement opératoires approuvés. | Confirmation des seuls champs v1 est définie; conserver provenance/suggestions en mémoire, TMDb désactivé jusqu’aux approbations et à la preuve de route. |
 | 15 | P1 | L’infrastructure réelle, ses probes, secrets, segmentation réseau et conditions de déploiement ne sont pas approuvés. | Blocage actif; cgroup simulé seulement, aucun service réel ou déploiement validé. |
 
 ## Problèmes classés — établis et risques à vérifier
@@ -124,13 +124,13 @@ Dans [`PreviewVideo.vue`](../../hoodik/web/src/components/preview/PreviewVideo.v
 
 ### P1 — Le prototype catalogue ne peut pas encore devenir un stockage E2EE
 
-La décision active interdit l’écriture, la synchronisation, le chiffrement et la modification serveur pour le catalogue tant que le dossier réservé n’est pas masqué et que `extensions` n’est pas compatible avec le wire format approuvé ([décision](decision_media_record_v1.md:82)). La [spécification maître §5.2](sp_cification_ma_tre_contexte_agent_autonome_cloudmixnetflix_hoodik_e2ee_passerelle_sentinel_dvpn.md:214) donne deux chemins de fichier différents pour les deltas ([§5.2 fusion](sp_cification_ma_tre_contexte_agent_autonome_cloudmixnetflix_hoodik_e2ee_passerelle_sentinel_dvpn.md:258), [premier livrable Phase 2](sp_cification_ma_tre_contexte_agent_autonome_cloudmixnetflix_hoodik_e2ee_passerelle_sentinel_dvpn.md:507)), relevés aussi par la [décision active](decision_media_record_v1.md:64). Le serveur voit des noms chiffrés; filtrer uniquement la grille ne protège pas les listes, recherches, sélecteurs, exports, MCP, accès directs et partages récursifs ([décision active](decision_media_record_v1.md:86)).
+La décision révisée le 10 décembre fixe le delta immuable `devices/delta_<deviceId>_<ts>_<opId>.json`, retire les extensions du wire v1, et définit `/.cloudmix/` comme zone réservée reconnue et protégée côté serveur ([décision](decision_media_record_v1.md)). Le serveur voit des noms chiffrés; le filtre seul ne protège pas listes, recherches, sélecteurs, exports, MCP, accès directs ou partages récursifs. Cette décision ne lève pas le blocage d’implémentation : aucun stockage ne peut démarrer avant les contrôles d’accès et tests d’exclusion, ni avant que les clients Web/Dart implémentent les opérations, causalité, conflits, tombstones, restauration, compaction et reconstruction du maître.
 
 Les modèles TypeScript/Dart sont des prototypes locaux. Le code de fusion précise qu’il s’agit d’une projection locale, pas d’un résolveur de conflits interappareils ([catalog.ts](../../hoodik/web/services/media/catalog.ts:492)); pourtant le point de contrôle de Phase 3 exige éditions concurrentes et suppressions cohérentes ([plan Media Center](plan_media_center_hoodik.md:314)).
 
 **Impact :** connecter maintenant ces parseurs au stockage créerait un format non approuvé, risquerait une fuite des noms/catalogue et laisserait les conflits multiappareils irrésolus.
 
-**À résoudre :** d’abord corriger le chemin des deltas dans le maître; définir l’identité/droits de l’espace réservé et les règles serveur/client pour tous les accès et partages; décider le format d’extension/version; spécifier conflits, tombstones, déplacement et reconstruction. En attendant, ne persister aucun nouveau champ et garder les suggestions locales/non confirmées.
+**À résoudre :** implémenter le contrat désormais défini : marqueur/capacité serveur pour la zone réservée; exclusions de liste, recherche, accès UUID, sélecteurs, exports, MCP, cache/SAF et partage récursif; validation d’un schéma delta exact partagé; convergence causale, conflits exposés, tombstones, restauration, appareils actifs, compaction et reconstruction. En attendant, ne rien persister et garder les suggestions locales/non confirmées.
 
 ### P2 — Les validations Web/Dart ne partagent pas encore un corpus contractuel
 
@@ -184,14 +184,14 @@ Le dépôt racine et les deux sous-dépôts sont modifiés, avec de nombreux fic
 
 Les numéros ci-dessous correspondent au classement global. Les lignes marquées **bloquées** ne doivent pas être transformées en code tant que l’autorité citée n’a pas tranché. Les autres corrections peuvent être développées sur le checkout actuel en gardant les voies de fichiers disjointes.
 
-### Rang 1 — Catalogue E2EE : lever les blocages de contrat avant tout stockage (**bloqué**)
+### Rang 1 — Catalogue E2EE : appliquer le contrat et prouver le masquage avant tout stockage (**bloqué**)
 
-1. Corriger la spécification maître pour qu’un seul chemin de delta soit normatif; consigner une décision sur les clés inconnues et l’extension de schéma avant de modifier le wire format.
-2. Définir comment le serveur reconnaît l’espace réservé sans déchiffrer ses noms, puis couvrir liste, recherche, téléchargement, accès direct, sélecteurs, exports, MCP, partage récursif, cache hors ligne et suppression.
-3. Définir les conflits entre appareils, tombstones, renommage/déplacement, reconstruction et reprise après corruption.
-4. Tant que ces contrats ne sont pas approuvés et que tous les tests d’exclusion ne passent pas, garder extraction, projection et suggestions en mémoire; ne pas créer `/.cloudmix/`, ne pas écrire/synchroniser/chiffrer le catalogue et ne pas persister `extensions` ou de nouveaux champs.
+1. Implémenter le schéma delta exact et le `catalog.sync_state.json`; partager le code/fixtures de causalité, HLC et vecteur contigu Web/Dart.
+2. Appliquer le marqueur serveur `cloudmix_catalog`, le contrôle d’accès réservé et les exclusions de liste, recherche, accès direct, sélecteurs, exports, MCP, partage récursif, cache hors ligne et SAF.
+3. Implémenter conflits visibles, tombstones, restaurations concurrentes, déplacement, ack/revocation d’appareil, compaction atomique en snapshot et reprise après corruption.
+4. Tant que tous les tests d’exclusion et de convergence ne passent pas, garder extraction/projection en mémoire; ne pas créer le dossier, écrire/synchroniser/chiffrer le catalogue ni persister des extensions.
 
-**Critère de sortie :** décision maître corrigée, tests de lecture/écriture et non-exposition sur toutes les surfaces, tests multiappareils et de reprise; revue de compatibilité des lecteurs v1. Aucun de ces critères ne peut être remplacé par un filtre de grille.
+**Critère de sortie :** le contrat maître révisé est appliqué; tests de lecture/écriture et non-exposition sur toutes les surfaces, tests multiappareils et de reprise passent; le corpus prouve la compatibilité des lecteurs v1 stricts. Aucun de ces critères ne peut être remplacé par un filtre de grille.
 
 ### Rang 2 — Quotas et agrégats : empêcher l’overflow et préserver les entiers
 
@@ -299,12 +299,12 @@ Créer un corpus commun de JSON conforme au wire format maître v1 uniquement, s
 - L’éviction MSE est une limite temporelle souple (180 s / 30 s arrière), pas un budget mémoire dur.
 - L’ancienne analyse Flutter arrêtée code 143 à cause du PATH SDK incorrect est historique; le nouveau wrapper affiche maintenant chemin/version SDK. Les résultats actuels sont ceux énumérés ci-dessus.
 - Aucun Sentinel réel, paiement, tunnel, exposition publique ou déploiement n’est couvert par cet audit.
-- Les blocages restent actifs pour le catalogue, les données produit, TMDb, Sentinel/egress et l’infrastructure réelle tant que les contrats et contrôles de sécurité ne sont pas approuvés; les nouveaux tests et le build diagnostique ne lèvent aucun de ces prérequis.
+- Les blocages d’implémentation restent actifs pour le catalogue; consentement/licence et preuve de route restent nécessaires à TMDb; Sentinel réel et l’infrastructure attendent encore leurs contrôles/approbations externes. Le contrat catalogue a été clarifié, mais la décision seule ne lève aucun prérequis technique.
 
 ## Ordre de travail recommandé
 
 1. Raccorder le runtime Neon au workspace et rendre le budget/état sans ambiguïté.
-2. Lever les blocages maître du catalogue avant tout raccordement au stockage; ne pas contourner les décisions actives.
+2. Implémenter le marqueur/contrôle d’accès réservé et la fusion Web/Dart définis par le maître avant tout raccordement au stockage; ne pas contourner les décisions actives.
 3. Aligner le contrat Netgate avec les comportements déclarés; concevoir et auditer le canal isolé avant toute intégration réelle.
 4. Vérifier l’appartenance cgroup des unités démarrées et l’isolation par checkout avant d’affirmer leurs plafonds.
 5. Traiter les 32 comparaisons golden échouées dans la suite Flutter complète; garder les diagnostics Web instrumentés et n’élargir les validations Web que si les tests ciblés l’indiquent.

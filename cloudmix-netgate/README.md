@@ -26,7 +26,7 @@ Références : [CLI Sentinel officiel](https://github.com/sentinel-official/sent
 
 ## Socle API local
 
-Le dépôt contient une API Go minimale et versionnée sous `/api/netgate/v1`, avec un `EgressDriver` étroit et un `MockDriver` déterministe. Le mock ne contacte aucun nœud, ne crée aucune session on-chain et n’écrit aucun secret. Son ordre stable est latence croissante, bande passante décroissante, prix croissant, puis identifiant. Une sélection mock reste toujours `egress_ready: false` et conserve `kill_switch: armed`.
+Le dépôt contient une API Go minimale et versionnée sous `/api/netgate/v1`, avec un `EgressDriver` étroit et un `MockDriver` déterministe. Le mock ne contacte aucun nœud, ne crée aucune session on-chain et n’écrit aucun secret. Son ordre stable est latence croissante, bande passante décroissante, prix croissant, puis identifiant. Une sélection mock reste toujours `egress_ready: false` et conserve `kill_switch: unavailable`.
 
 Routes livrées :
 
@@ -37,7 +37,7 @@ Routes livrées :
 
 Le contrat OpenAPI est dans [`openapi.yaml`](./openapi.yaml); il décrit les endpoints de santé et les quatre routes admin effectivement implémentées. Les routes de gestion des pairs décrites par la spécification maître ne sont pas encore livrées. Toutes les réponses, y compris les erreurs, portent `Cache-Control: no-store`.
 
-`GET /healthz` confirme que le processus répond. `GET /readyz` confirme que le driver configuré répond; avec le mock, `egress_ready` reste toujours `false`. Ces deux endpoints sont sans authentification pour les contrôles locaux et ne prétendent jamais qu’un tunnel ou une sortie réseau est actif.
+`GET /healthz` confirme que le processus répond. `GET /readyz` confirme que le driver configuré répond, sans transformer sa disponibilité en preuve d’egress. `egress_ready` reste toujours `false` et `kill_switch` vaut `unavailable` tant qu’aucun contrôleur pare-feu système et vérificateur de route ne sont injectés. Ces deux endpoints sont sans authentification pour les contrôles locaux et ne prétendent jamais qu’un tunnel ou une sortie réseau est actif.
 
 Les paramètres de `GET /sentinel/nodes` sont optionnels et chacun ne peut apparaître qu’une fois : `country`, `proto`, `max_price_udvpn`. Les noms et valeurs doivent être sous leur forme ASCII littérale. Les clés inconnues, doublons, paires vides, valeurs vides et encodages URL (y compris `%` et `+`) sont refusés, afin qu’une requête n’ait qu’une interprétation. Les routes status/connect/disconnect n’acceptent aucun paramètre de query. Les POST authentifiés `connect` et `disconnect` sont limités à 30 changements par minute et par adresse IP socket; les adresses venant d’en-têtes `Forwarded` ne sont pas utilisées. La table de clients est bornée à 256 entrées.
 

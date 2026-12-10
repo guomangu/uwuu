@@ -34,7 +34,7 @@ paths:
     get:
       operationId: getReadiness
       summary: Check whether the configured driver responds
-      description: A ready mock still reports egress_ready false.
+      description: Driver readiness does not prove a protected network route.
       security: []
       responses:
         '200':
@@ -190,8 +190,8 @@ paths:
       security:
         - BearerAuth: []
       description: >-
-        Clears only the in-memory mock selection. The kill switch remains
-        armed. No network connection or tunnel is changed. This path does not
+        Clears only the in-memory mock selection. kill_switch remains
+        unavailable because no system firewall controller is configured. No network connection or tunnel is changed. This path does not
         accept query parameters.
       responses:
         '200':
@@ -278,7 +278,7 @@ components:
         driver:
           type: string
         kill_switch:
-          const: armed
+          const: unavailable
         egress_ready:
           const: false
         active_node:
@@ -351,7 +351,7 @@ components:
         state:
           const: selected_mock
         kill_switch:
-          const: armed
+          const: unavailable
         egress_ready:
           const: false
         node:
@@ -364,7 +364,7 @@ components:
         state:
           const: disconnected
         kill_switch:
-          const: armed
+          const: unavailable
     ErrorResponse:
       type: object
       additionalProperties: false

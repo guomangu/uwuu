@@ -32,6 +32,8 @@ type Handler struct {
 	mutationLimiter *mutationRateLimiter
 }
 
+const killSwitchUnavailable = "unavailable"
+
 // AdminAuthorizer verifies the caller using a trusted authentication layer.
 // Implementations must not grant access based on caller-controlled forwarding
 // headers. A nil error means the request is authorized.
@@ -102,13 +104,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if rejectUnexpectedQuery(w, r) {
 			return
 		}
-		current, err := h.driver.Current(r.Context())
+		_, err := h.driver.Current(r.Context())
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "not_ready")
 			return
 		}
-		egressReady := current != nil && current.Ready
-		writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "egress_ready": egressReady})
+		// Readiness only reports that the driver responds. This build has no
+		// verified egress route or system kill-switch implementation.
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "egress_ready": false})
 		return
 	}
 
@@ -159,7 +162,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, "driver_error")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"state": "disconnected", "kill_switch": "armed"})
+		writeJSON(w, http.StatusOK, map[string]string{"state": "disconnected", "kill_switch": killSwitchUnavailable})
 		return
 	}
 	writeError(w, http.StatusNotFound, "not_found")
@@ -183,23 +186,22 @@ func clientIP(remoteAddr string) string {
 }
 
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
-	current, err := h.driver.Current(r.Context())
+	_, err := h.driver.Current(r.Context())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "driver_error")
 		return
 	}
 	response := statusResponse{
 		Driver:        driverName(h.driver),
-		KillSwitch:    "armed",
+		KillSwitch:    killSwitchUnavailable,
 		EgressReady:   false,
 		ActiveNode:    nil,
 		WalletBalance: nil,
 		ActivePeers:   0,
 	}
-	if current != nil && current.Ready {
-		response.ActiveNode = &current.Node
-		response.EgressReady = true
-	}
+	// This server has no verified route probe or system firewall controller.
+	// Driver readiness alone is not evidence that egress is safely tunneled,
+	// so status does not expose a selected node as an active route.
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -357,12 +359,9 @@ func (h *Handler) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := "selected_mock"
-	if connection.Ready {
-		state = "connected"
-	}
 	writeJSON(w, http.StatusAccepted, connectResponse{
-		Driver: driverName(h.driver), State: state, KillSwitch: "armed",
-		EgressReady: connection.Ready, Node: connection.Node,
+		Driver: driverName(h.driver), State: state, KillSwitch: killSwitchUnavailable,
+		EgressReady: false, Node: connection.Node,
 	})
 }
 

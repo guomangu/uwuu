@@ -19,6 +19,24 @@ func newTestHandler() http.Handler {
 	return NewHandlerWithAuthorizer(egress.NewMockDriver(), AdminAuthorizerFunc(func(*http.Request) error { return nil }))
 }
 
+type readyTestDriver struct {
+	node egress.Node
+}
+
+func (d readyTestDriver) Nodes(context.Context, egress.NodeFilter) ([]egress.Node, error) {
+	return []egress.Node{d.node}, nil
+}
+
+func (d readyTestDriver) Connect(context.Context, egress.ConnectRequest) (egress.Connection, error) {
+	return egress.Connection{Node: d.node, Ready: true}, nil
+}
+
+func (readyTestDriver) Disconnect(context.Context) error { return nil }
+
+func (d readyTestDriver) Current(context.Context) (*egress.Connection, error) {
+	return &egress.Connection{Node: d.node, Ready: true}, nil
+}
+
 func request(handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	contentType := ""
 	if method == http.MethodPost && strings.HasSuffix(path, "/sentinel/connect") {
@@ -105,8 +123,23 @@ func TestStatusStartsFailClosed(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Driver != "mock" || got.KillSwitch != "armed" || got.EgressReady || got.ActiveNode != nil {
+	if got.Driver != "mock" || got.KillSwitch != "unavailable" || got.EgressReady || got.ActiveNode != nil {
 		t.Fatalf("unexpected initial status: %+v", got)
+	}
+}
+
+func TestDriverReadinessDoesNotAssertVerifiedEgress(t *testing.T) {
+	driver := readyTestDriver{node: egress.Node{ID: "test-node", Country: "CH", Protocol: egress.ProtocolV2Ray}}
+	handler := NewHandlerWithAuthorizer(driver, AdminAuthorizerFunc(func(*http.Request) error { return nil }))
+
+	ready := request(handler, http.MethodGet, "/readyz", "")
+	if ready.Code != http.StatusOK || !strings.Contains(ready.Body.String(), `"egress_ready":false`) {
+		t.Fatalf("driver readiness asserted egress: %d %s", ready.Code, ready.Body)
+	}
+
+	status := request(handler, http.MethodGet, basePath+"/status", "")
+	if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"kill_switch":"unavailable"`) || !strings.Contains(status.Body.String(), `"egress_ready":false`) {
+		t.Fatalf("unverified driver reported a secure route: %d %s", status.Code, status.Body)
 	}
 }
 
@@ -136,17 +169,17 @@ func TestConnectAndDisconnectRemainFailClosed(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &connected); err != nil {
 		t.Fatal(err)
 	}
-	if connected.Driver != "mock" || connected.State != "selected_mock" || connected.KillSwitch != "armed" || connected.EgressReady {
+	if connected.Driver != "mock" || connected.State != "selected_mock" || connected.KillSwitch != "unavailable" || connected.EgressReady {
 		t.Fatalf("mock connect claimed an active egress: %+v", connected)
 	}
 
 	status := request(handler, http.MethodGet, basePath+"/status", "")
-	if !strings.Contains(status.Body.String(), `"kill_switch":"armed"`) || !strings.Contains(status.Body.String(), `"egress_ready":false`) || !strings.Contains(status.Body.String(), `"active_node":null`) {
+	if !strings.Contains(status.Body.String(), `"kill_switch":"unavailable"`) || !strings.Contains(status.Body.String(), `"egress_ready":false`) || !strings.Contains(status.Body.String(), `"active_node":null`) {
 		t.Fatalf("status after mock connect is not fail-closed: %s", status.Body)
 	}
 
 	response = request(handler, http.MethodPost, basePath+"/sentinel/disconnect", "")
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"kill_switch":"armed"`) {
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"kill_switch":"unavailable"`) {
 		t.Fatalf("disconnect response: %d %s", response.Code, response.Body)
 	}
 	status = request(handler, http.MethodGet, basePath+"/status", "")

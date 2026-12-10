@@ -14,7 +14,9 @@ MEMORY_HIGH=1792M
 MEMORY_MAX=2G
 MEMORY_SWAP_MAX=0
 TASKS_MAX=64
-NODE_OPTIONS=--max-old-space-size=768
+# Keep Node below the 2 GiB cgroup while leaving enough heap for the growing
+# Vue/TypeScript graph and production bundle. The cgroup remains the hard cap.
+NODE_OPTIONS=--max-old-space-size=1280
 STEP_TIMEOUT=30m
 WEB_TARGET_TIMEOUT=10m
 FLUTTER_TARGET_TIMEOUT=10m
