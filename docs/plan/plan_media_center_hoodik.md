@@ -325,7 +325,11 @@ Les noms ci-dessous sont des points d’intégration pressentis, à confirmer au
 
 ### Phase 5 — Lecture et fonctions de bibliothèque
 
-**Livrables :** lecture audio intégrée; états de lecture et reprise synchronisée; files de lecture; navigation film/série/album; traitement de pistes et formats non pris en charge; optimisation du streaming et des téléchargements par chunks.
+**État Web partiel :** le lecteur vidéo intégré à Hoodik utilise son API de chunks et MSE. Pour un fMP4 terminé, il accepte un SIDX direct de version 0 ou 1 présent dans le premier chunk; les références hiérarchiques, les index absents ou non pris en charge reviennent à la lecture séquentielle. Les segments indexés sont limités à 8 Mio. Sans index, les seeks en avant chargent au plus huit chunks (32 Mio) par rafale, puis se limitent au bord encore bufferisé. L’éviction MSE suit une politique temporelle souple au-delà de 180 secondes avec conservation visée de 30 secondes derrière la tête de lecture; une erreur de quota déclenche au plus une éviction sûre et une nouvelle tentative d’append. Le repli Blob exige une taille connue et est plafonné à 32 Mio.
+
+**Limites et validation :** ces seuils temporels ne constituent pas une limite dure en octets ni une preuve de budget RAM. Les tests présents sont synthétiques; aucun test réel Chromium/Firefox n’est attesté. Les trois tests Vitest ciblés passent (45/45), la suite Web complète passe (123 fichiers, 1 019 tests) et le type-check Web passe via `./scripts/test.sh`. Le build de production Web n’a pas rendu de résultat dans la limite de 30 minutes du wrapper; les étapes Go et Flutter n’ont donc pas été exécutées dans cette vague. Les détails d’usage et les bornes du lecteur figurent dans [`hoodik/web/README.md`](../../hoodik/web/README.md).
+
+**À livrer :** lecture audio intégrée; états de lecture et reprise synchronisée; files de lecture; navigation film/série/album; traitement de pistes et formats non pris en charge; validation et consolidation du streaming vidéo par chunks.
 
 La reprise de lecture et les historiques constituent eux-mêmes des métadonnées personnelles : ils sont ajoutés au catalogue chiffré et ne deviennent jamais des logs serveur lisibles.
 

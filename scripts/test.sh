@@ -17,7 +17,7 @@ NODE_OPTIONS=--max-old-space-size=768
 STEP_TIMEOUT=30m
 WEB_TARGET_TIMEOUT=10m
 TIMEOUT_GRACE=20s
-USAGE='Usage: scripts/test.sh [--help|--preflight|--web-unit <test-file>...]'
+USAGE='Usage: scripts/test.sh [--help|--preflight|--web-unit <test-file>... [--name-pattern <regex>]|--web-type-check]'
 
 fail() {
   printf 'test: %s\n' "$*" >&2
@@ -158,8 +158,19 @@ run_checks() {
 
 validate_web_test_targets() {
   WEB_TEST_TARGETS=()
-  (($# > 0)) || fail 'at least one Web test file is required'
-  for target in "$@"; do
+  WEB_TEST_PATTERN=''
+  while (($# > 0)); do
+    if [[ "$1" == --name-pattern ]]; then
+      shift
+      (($# > 0)) || fail '--name-pattern requires a non-empty expression'
+      [[ -n "$1" ]] || fail '--name-pattern requires a non-empty expression'
+      [[ "$#" -eq 1 ]] || fail '--name-pattern must be the final option'
+      WEB_TEST_PATTERN="$1"
+      shift
+      continue
+    fi
+
+    target="$1"
     [[ "$target" != *'..'* ]] || fail 'Web test paths may not contain parent-directory components'
     case "$target" in
       tests/*|services/*) ;;
@@ -168,7 +179,9 @@ validate_web_test_targets() {
     [[ "$target" =~ \.(test|spec)\.ts$ ]] || fail "Web test path must end in .test.ts or .spec.ts: $target"
     [[ -f "$WEB_DIR/$target" && ! -L "$WEB_DIR/$target" ]] || fail "Web test file not found or symlinked: $target"
     WEB_TEST_TARGETS+=("$target")
+    shift
   done
+  ((${#WEB_TEST_TARGETS[@]} > 0)) || fail 'at least one Web test file is required'
 }
 
 check_web_test_prerequisites() {
@@ -181,11 +194,22 @@ check_web_test_prerequisites() {
     || fail 'Node.js 22 or newer is required by the Web project'
 }
 
+check_web_type_prerequisites() {
+  for tool in node yarn timeout; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required tool '$tool' is missing"
+  done
+  [[ -f "$WEB_DIR/package.json" ]] || fail "Web project not found: $WEB_DIR/package.json"
+  [[ -x "$WEB_DIR/node_modules/.bin/vue-tsc" ]] || fail 'Web dependencies are missing (vue-tsc not found)'
+  node -e 'const [major] = process.versions.node.split(".").map(Number); process.exit(major >= 22 ? 0 : 1)' \
+    || fail 'Node.js 22 or newer is required by the Web project'
+}
+
 mode="${1:-}"
 case "$mode" in
   --help|-h)
     [[ "$#" -eq 1 ]] || fail "$USAGE"
-    printf '%s\n' "$USAGE" 'Runs the full Web/Go/Flutter suite in a verified cgroup v2 scope, with a 30-minute cap per check step.' 'The --web-unit mode runs selected Web test files in the same scope with a 10-minute cap.'
+    printf '%s\n' "$USAGE" 'Runs the full Web/Go/Flutter suite in a verified cgroup v2 scope, with a 30-minute cap per check step.' 'The --web-unit mode runs selected Web test files in the same scope with a 10-minute cap; --name-pattern optionally filters test names.'
+    printf '%s\n' 'The --web-type-check mode runs only the Web type check in the same scope with a 30-minute cap.'
     exit 0
     ;;
   --verify-scope)
@@ -213,9 +237,24 @@ case "$mode" in
     check_web_test_prerequisites
     verify_scope_support
     scope_args
+    WEB_TEST_ARGS=("${WEB_TEST_TARGETS[@]}")
+    if [[ -n "$WEB_TEST_PATTERN" ]]; then
+      WEB_TEST_ARGS+=(--testNamePattern "$WEB_TEST_PATTERN")
+    fi
     run_scope timeout --signal=INT --kill-after="$TIMEOUT_GRACE" "$WEB_TARGET_TIMEOUT" \
-      yarn --cwd "$WEB_DIR" test:unit --maxWorkers=1 "${WEB_TEST_TARGETS[@]}" \
+      yarn --cwd "$WEB_DIR" test:unit --maxWorkers=1 "${WEB_TEST_ARGS[@]}" \
       || fail "bounded targeted Web unit tests failed or timed out (limit $WEB_TARGET_TIMEOUT)"
+    exit 0
+    ;;
+  --web-type-check)
+    [[ "$#" -eq 1 ]] || fail "$USAGE"
+    check_mem_available
+    check_web_type_prerequisites
+    verify_scope_support
+    scope_args
+    run_scope timeout --signal=INT --kill-after="$TIMEOUT_GRACE" "$STEP_TIMEOUT" \
+      yarn --cwd "$WEB_DIR" type-check \
+      || fail "bounded Web type check failed or timed out (limit $STEP_TIMEOUT)"
     exit 0
     ;;
   '')
