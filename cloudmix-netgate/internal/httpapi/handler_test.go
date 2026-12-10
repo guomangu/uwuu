@@ -238,6 +238,31 @@ func TestDefaultAuthorizerDeniesProtectedAndUnknownRoutes(t *testing.T) {
 	}
 }
 
+func TestEveryAdminOperationRequiresAuthorization(t *testing.T) {
+	handler := NewHandler(egress.NewMockDriver())
+	cases := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{method: http.MethodGet, path: basePath + "/status"},
+		{method: http.MethodGet, path: basePath + "/sentinel/nodes"},
+		{method: http.MethodPost, path: basePath + "/sentinel/connect", body: `{"node_id":"mock-ch-v2ray"}`},
+		{method: http.MethodPost, path: basePath + "/sentinel/disconnect"},
+	}
+	for _, test := range cases {
+		t.Run(test.method+" "+test.path, func(t *testing.T) {
+			response := request(handler, test.method, test.path, test.body)
+			if response.Code != http.StatusUnauthorized || responseError(t, response) != "admin_auth_required" {
+				t.Fatalf("unauthenticated admin request = %d %s, want 401 admin_auth_required", response.Code, response.Body)
+			}
+			if response.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("unauthenticated admin response is cacheable: %v", response.Header())
+			}
+		})
+	}
+}
+
 func TestBearerTokenAuthorizer(t *testing.T) {
 	const token = "0123456789abcdef0123456789abcdef"
 	authorizer, err := NewBearerTokenAuthorizer(token)

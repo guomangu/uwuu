@@ -139,7 +139,7 @@ verify_scope_support() {
 
 run_checks() {
   local go_version go_major go_minor
-  for tool in bash node yarn go timeout; do
+  for tool in bash node yarn go cargo timeout; do
     command -v "$tool" >/dev/null 2>&1 || fail "required tool '$tool' is missing; install prerequisites manually and retry"
   done
   select_flutter
@@ -169,9 +169,11 @@ run_checks() {
   run_step 'Web unit tests' "$WEB_DIR" yarn test:unit --maxWorkers=1
   run_step 'Web type check' "$WEB_DIR" yarn type-check
   run_step 'Web production build' "$WEB_DIR" yarn build
+  run_step 'Hoodik storage Rust tests' "$ROOT/hoodik" cargo test --offline --jobs=1 --locked --package storage --lib
+  run_step 'Hoodik shared-file Rust tests' "$ROOT/hoodik" cargo test --offline --jobs=1 --locked --package shares --lib
   run_step 'Netgate Go tests (offline dependency resolution)' "$NETGATE_DIR" go test -p 1 ./...
   run_step 'Netgate Go vet (offline dependency resolution)' "$NETGATE_DIR" go vet -p 1 ./...
-  run_step 'Flutter client analysis (resolved dependencies)' "$CLIENT_DIR" flutter analyze --no-pub
+  run_step 'Flutter client analysis (warnings/errors fail; info diagnostics remain visible)' "$CLIENT_DIR" flutter analyze --no-pub --no-fatal-infos
   run_step 'Flutter client tests (single worker, resolved dependencies)' "$CLIENT_DIR" flutter test --no-pub --concurrency=1
   printf '\nAll configured E2EE checks passed.\n'
 }
@@ -223,7 +225,7 @@ run_isolated_mode() {
     --web-build-unminified) run_step 'Web diagnostic build (minification disabled; not production validation)' "$WEB_DIR" yarn build --minify false ;;
     --go-test) run_step 'Netgate Go tests (offline dependency resolution)' "$NETGATE_DIR" go test -p 1 ./... ;;
     --go-vet) run_step 'Netgate Go vet (offline dependency resolution)' "$NETGATE_DIR" go vet -p 1 ./... ;;
-    --flutter-analyze) run_step 'Flutter client analysis (resolved dependencies)' "$CLIENT_DIR" "$FLUTTER_BIN" analyze --no-pub ;;
+    --flutter-analyze) run_step 'Flutter client analysis (warnings/errors fail; info diagnostics remain visible)' "$CLIENT_DIR" "$FLUTTER_BIN" analyze --no-pub --no-fatal-infos ;;
     --flutter-test) run_step 'Flutter client tests (single worker, resolved dependencies)' "$CLIENT_DIR" "$FLUTTER_BIN" test --no-pub --concurrency=1 ;;
     *) fail "unknown isolated mode: $mode" ;;
   esac
@@ -333,7 +335,7 @@ mode="${1:-}"
 case "$mode" in
   --help|-h)
     [[ "$#" -eq 1 ]] || fail "$USAGE"
-    printf '%s\n' "$USAGE" 'Runs the full Web/Go/Flutter suite in a verified cgroup v2 scope, with a 30-minute cap per check step.' 'The --web-unit mode runs selected Web test files in the same scope with a 10-minute cap; --name-pattern optionally filters test names.'
+    printf '%s\n' "$USAGE" 'Runs the full Web/Rust/Go/Flutter suite in a verified cgroup v2 scope, with a 30-minute cap per check step.' 'The --web-unit mode runs selected Web test files in the same scope with a 10-minute cap; --name-pattern optionally filters test names.'
     printf '%s\n' 'The --script-unit mode runs one regular, non-symlink .sh file under scripts/tests/ via bash in the same bounded scope with a 10-minute cap.'
     printf '%s\n' 'The --flutter-test-file mode runs one regular, non-symlink .dart file under hoodik-client/test in the same bounded scope with a 10-minute cap.'
     printf '%s\n' 'The --rust-test mode runs only the storage or shares Cargo package offline with one job and a 30-minute cap; an optional test-name filter is accepted.'

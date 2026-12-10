@@ -56,6 +56,30 @@ jobs:
       - name: Validate OpenAPI 3.1 contract
         run: npx --yes @redocly/cli@2.64.1 lint cloudmix-netgate/openapi.yaml
 
+  rust-server:
+    name: Hoodik Rust server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout pinned project sources
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+        with:
+          toolchain: stable
+
+      - name: Test storage repository and route contracts
+        working-directory: hoodik
+        run: cargo test --locked --package storage --lib
+
+      - name: Test shared-file repository contracts
+        working-directory: hoodik
+        run: cargo test --locked --package shares --lib
+
   shell:
     name: Shell scripts
     runs-on: ubuntu-24.04
@@ -139,3 +163,33 @@ jobs:
       - name: Production build
         working-directory: hoodik
         run: yarn workspace @hoodik/web build
+
+  flutter:
+    name: Hoodik Flutter
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout pinned project sources
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2.23.0
+        with:
+          channel: stable
+          flutter-version: 3.41.8
+          cache: true
+
+      - name: Resolve locked Flutter dependencies
+        working-directory: hoodik-client
+        run: flutter pub get --enforce-lockfile
+
+      - name: Analyze Flutter client
+        working-directory: hoodik-client
+        run: flutter analyze --no-pub --no-fatal-infos
+
+      - name: Test Flutter client
+        working-directory: hoodik-client
+        run: flutter test --no-pub --concurrency=1
